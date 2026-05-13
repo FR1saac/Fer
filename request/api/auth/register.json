@@ -1,0 +1,10 @@
+{
+  "id": "register",
+  "label": "User Registration",
+  "method": "POST",
+  "url": "https://api.example.com/auth/register",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": "{\"name\": \"John Doe\", \"email\": \"john@example.com\", \"password\": \"password123\"}"
+}

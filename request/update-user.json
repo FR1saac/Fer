@@ -1,0 +1,11 @@
+{
+  "id": "update-user",
+  "label": "Update User",
+  "method": "PUT",
+  "url": "https://api.example.com/users/1",
+  "headers": {
+    "Content-Type": "application/json",
+    "Authorization": "Bearer YOUR_TOKEN_HERE"
+  },
+  "body": "{\"name\": \"Jane Doe\", \"email\": \"jane@example.com\"}"
+}

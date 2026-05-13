@@ -1,0 +1,12 @@
+.vscode/**
+.vscode-test/**
+src/**
+.gitignore
+.yarnrc
+yarn.lock
+node_modules/**
+out/test/**
+out/**/*.map
+**/*.tsbuildinfo
+**/.eslintrc.json
+**/*.vsix

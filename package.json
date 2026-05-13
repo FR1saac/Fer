@@ -1,0 +1,61 @@
+{
+  "name": "fer",
+  "displayName": "fer",
+  "description": "fer - VS Code request manager",
+  "version": "0.0.1",
+  "publisher": "shalev",
+  "icon": "media/csgo_Sticker - fer (Gold) - London 2018_240x152.webp",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./src/extension.js",
+  "activationEvents": [
+    "onCommand:wepps-http.openRequestPanel",
+    "onView:wepps-http-view"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "wepps-http.openRequestPanel",
+        "title": "fer",
+        "icon": "$(globe)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "wepps-http",
+          "title": "fer",
+          "icon": "media/csgo_Sticker - fer (Gold) - London 2018_240x152.webp"
+        }
+      ]
+    },
+    "views": {
+      "wepps-http": [
+        {
+          "id": "wepps-http-view",
+          "name": "fer"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "wepps-http.openRequestPanel",
+          "when": "view == wepps-http-view",
+          "group": "navigation"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "webview:install": "cd webview && npm install",
+    "webview:build": "cd webview && npm run build",
+    "build": "npm run webview:build"
+  },
+  "devDependencies": {},
+  "dependencies": {}
+}

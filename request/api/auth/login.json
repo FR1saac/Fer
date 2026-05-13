@@ -1,0 +1,10 @@
+{
+  "id": "login",
+  "label": "User Login",
+  "method": "POST",
+  "url": "https://api.example.com/auth/login",
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "body": "{\"email\": \"user@example.com\", \"password\": \"password123\"}"
+}
