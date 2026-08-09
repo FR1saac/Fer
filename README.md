@@ -1,33 +1,69 @@
-# Reidatrain Extension
+# Fer
 
-A VS Code extension for managing HTTP requests.
+Fer is a VS Code extension for API workflows with request files under `.request` and environments under `.environments`.
 
-## Features
+examle for a request format:
+```json
+{
+  "name": "balbal",
+  "request": {
+    "method": "POST",
+    "url": "{{baseUrl}}/collections/shalev/objects",
+    "headers": {
+      "x-api-key": "{{apiKey}}",
+      "Content-Type": "application/json"
+    },
+    "body": ""
+  },
+  "scripts": {
+    "pre": "env.set('randomid', String(random.int(100000, 999999)));",
+    "after": "assert.equal(response.status, 200, 'Expected status 200');\nconsole.log(response.status)"
+  },
+  "ignoreSsl": false
+}
+```
 
-- Create and manage HTTP requests
-- View responses
-- Edit headers
+example for an enviroment format:
+```json
+{
+  "id": "dev",
+  "name": "Development",
+  "values": {
+    "baseUrl": "https://api.dev.example.com",
+    "apiKey": "15032004",
+    "randomid": "155555"
+  }
+}
+```
 
-## Development
+## Script Examples!
 
-### Prerequisites
+### 1) Generate IDs and save it as enviroment variable
 
-- Node.js
-- VS Code
+```js
+env.set('randomid', String(random.int(100000, 999999)));
+```
 
-### Setup
+### 2) Check if status code is 200
 
-1. Clone the repository
-2. Run `npm install`
-3. Open in VS Code
-4. Press F5 to debug
+```js
+assert.equal(response.status, 200, 'Expected status 200');
+```
 
-### Webview
+### 3) Get stuff from  request body
 
-The webview is built with Vite and React.
+```js
+request.body = JSON.stringify(body);
+print('signup email:', body.email);
+```
 
-To develop the webview:
+### 4) Validate specific field 
 
-1. cd webview
-2. npm install
-3. npm run dev
+```js
+let data = response.body;
+if (typeof data === 'string') {
+	data = JSON.parse(data);
+}
+
+assert.equal(data.status, 'active', 'User must be active');
+```

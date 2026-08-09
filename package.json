@@ -1,61 +1,36 @@
 {
-  "name": "fer",
-  "displayName": "fer",
-  "description": "fer - VS Code request manager",
-  "version": "0.0.1",
-  "publisher": "shalev",
-  "icon": "media/csgo_Sticker - fer (Gold) - London 2018_240x152.webp",
+  "name": "fer-request-studio",
+  "displayName": "Fer",
+  "description": "Manage HTTP requests directly from VS Code",
+  "icon": "icon.png",
+  "version": "0.0.2",
+  "publisher": "fer",
   "engines": {
     "vscode": "^1.90.0"
   },
-  "categories": [
-    "Other"
-  ],
-  "main": "./src/extension.js",
   "activationEvents": [
-    "onCommand:wepps-http.openRequestPanel",
-    "onView:wepps-http-view"
+    "onStartupFinished",
+    "onCommand:fer.requestStudio.open",
+    "workspaceContains:.request"
   ],
+  "main": "./out/extension.js",
   "contributes": {
     "commands": [
       {
-        "command": "wepps-http.openRequestPanel",
-        "title": "fer",
-        "icon": "$(globe)"
+        "command": "fer.requestStudio.open",
+        "title": "Fer: Open"
       }
-    ],
-    "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "wepps-http",
-          "title": "fer",
-          "icon": "media/csgo_Sticker - fer (Gold) - London 2018_240x152.webp"
-        }
-      ]
-    },
-    "views": {
-      "wepps-http": [
-        {
-          "id": "wepps-http-view",
-          "name": "fer"
-        }
-      ]
-    },
-    "menus": {
-      "view/title": [
-        {
-          "command": "wepps-http.openRequestPanel",
-          "when": "view == wepps-http-view",
-          "group": "navigation"
-        }
-      ]
-    }
+    ]
   },
   "scripts": {
-    "webview:install": "cd webview && npm install",
-    "webview:build": "cd webview && npm run build",
-    "build": "npm run webview:build"
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
   },
-  "devDependencies": {},
-  "dependencies": {}
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.9.3",
+    "vscode": "^1.1.37"
+  }
 }
