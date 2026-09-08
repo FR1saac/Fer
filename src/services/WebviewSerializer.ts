@@ -23,6 +23,9 @@ export class WebviewSerializer {
     const scriptUri = asWebviewUri
       ? asWebviewUri.call(webview, vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'main.js')))
       : vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'main.js'));
+    const noResultsImageUri = asWebviewUri
+      ? asWebviewUri.call(webview, vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'no-results.jpg')))
+      : vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'no-results.jpg'));
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -46,7 +49,8 @@ export class WebviewSerializer {
       <div class="sidebar-header">
         <div class="sidebar-title">Requests</div>
       </div>
-      <div id="requestTree" class="tree"></div>
+      <input id="requestSearch" class="sidebar-search" type="text" spellcheck="false" autocomplete="off" aria-label="Search requests" />
+      <div id="requestTree" class="tree" data-no-results-image="${noResultsImageUri}"></div>
       <div id="treeContextMenu" class="tree-context-menu hidden"></div>
       <div class="sidebar-credit">Created by Shalev Isaac</div>
     </div>
@@ -85,6 +89,7 @@ export class WebviewSerializer {
     </div>
   </div>
   <div id="envVarTooltip" class="env-var-tooltip hidden" aria-hidden="true"></div>
+  <div id="treeLabelTooltip" class="tree-label-tooltip hidden" aria-hidden="true"></div>
   <script src="${scriptUri}"></script>
 </body>
 </html>`;

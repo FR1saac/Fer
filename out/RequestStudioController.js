@@ -57,6 +57,12 @@ class RequestStudioController {
         this.fileSystemService = new FileSystemService_1.FileSystemService(workspaceRoot);
         this.environmentService = new EnvironmentService_1.EnvironmentService();
         this.requestService = new RequestService_1.RequestService(this.environmentService);
+        this.applyNetworkSettings();
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration('http') || event.affectsConfiguration('fer')) {
+                this.applyNetworkSettings();
+            }
+        }, null, this.context.subscriptions);
         const storedEnvironment = this.context.workspaceState.get(STORAGE_KEY_ENV);
         if (storedEnvironment) {
             this.stateManager.setActiveEnvironment(storedEnvironment);
@@ -70,6 +76,13 @@ class RequestStudioController {
     dispose() {
         this.requestWatcher?.dispose();
         this.environmentWatcher?.dispose();
+    }
+    applyNetworkSettings() {
+        const httpConfig = vscode.workspace.getConfiguration('http');
+        const proxy = httpConfig.get('proxy');
+        this.requestService.setProxyOverride(proxy && proxy.trim() ? proxy.trim() : undefined);
+        const timeoutMs = vscode.workspace.getConfiguration('fer').get('requestTimeoutMs');
+        this.requestService.setTimeoutMs(timeoutMs);
     }
     setupListeners() {
         this.panel.webview.onDidReceiveMessage(async (message) => {
@@ -139,6 +152,9 @@ class RequestStudioController {
                     break;
                 case 'moveFolderToFolder':
                     await this.moveFolderToFolder(message.payload);
+                    break;
+                case 'reorderItem':
+                    await this.reorderItem(message.payload);
                     break;
                 case 'setEnvironment':
                     this.stateManager.setActiveEnvironment(message.payload);
@@ -601,6 +617,43 @@ class RequestStudioController {
         if (nextActivePath) {
             await this.openRequest(nextActivePath);
         }
+    }
+    async reorderItem(payload) {
+        const itemPath = payload?.itemPath;
+        const itemType = payload?.itemType;
+        const orderedNames = payload?.orderedNames;
+        if (!itemPath || !itemType || !Array.isArray(orderedNames)) {
+            return;
+        }
+        const targetParentPath = this.normalizeRequestFolder(payload?.targetParentPath || '.request');
+        const currentParent = itemPath.split('/').slice(0, -1).join('/') || '.request';
+        if (currentParent !== targetParentPath) {
+            const itemName = itemPath.split('/').pop() || '';
+            const destination = `${targetParentPath}/${itemName}`;
+            if (itemType === 'folder' && (targetParentPath === itemPath || targetParentPath.startsWith(`${itemPath}/`))) {
+                this.panel.webview.postMessage({ command: 'notification', payload: 'Cannot move a folder into itself.' });
+                return;
+            }
+            if (await this.fileSystemService.requestPathExists(destination)) {
+                this.panel.webview.postMessage({ command: 'notification', payload: 'An item with the same name already exists in target folder.' });
+                return;
+            }
+            const activeRequestPath = this.stateManager.getState().activeRequestPath;
+            if (itemType === 'request') {
+                const movedPath = await this.fileSystemService.moveRequestFile(itemPath, targetParentPath);
+                if (activeRequestPath === itemPath) {
+                    this.stateManager.setActiveRequestPath(movedPath);
+                }
+            }
+            else {
+                const movedFolderPath = await this.fileSystemService.moveRequestFolder(itemPath, targetParentPath);
+                if (activeRequestPath?.startsWith(`${itemPath}/`)) {
+                    this.stateManager.setActiveRequestPath(`${movedFolderPath}${activeRequestPath.slice(itemPath.length)}`);
+                }
+            }
+        }
+        await this.fileSystemService.reorderChildren(targetParentPath, orderedNames);
+        await this.loadInitialData();
     }
     async openFirstAvailableRequest() {
         const nextPath = this.findFirstRequestPath(this.stateManager.getState().requestTree);

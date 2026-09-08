@@ -20,12 +20,27 @@
         "command": "fer.requestStudio.open",
         "title": "Fer: Open"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Fer",
+      "properties": {
+        "fer.requestTimeoutMs": {
+          "type": "number",
+          "default": 30000,
+          "minimum": 1000,
+          "description": "Milliseconds to wait for a request to complete before it is cancelled. Fer also honors VS Code's \"http.proxy\" setting and the HTTPS_PROXY/HTTP_PROXY/NO_PROXY environment variables."
+        }
+      }
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "http-proxy-agent": "^4.0.1",
+    "https-proxy-agent": "^5.0.1"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",

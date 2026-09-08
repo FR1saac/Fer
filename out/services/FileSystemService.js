@@ -37,6 +37,7 @@ exports.FileSystemService = void 0;
 const vscode = __importStar(require("vscode"));
 const path = __importStar(require("path"));
 const fs = __importStar(require("fs/promises"));
+const ORDER_FILE = '_order.json';
 class FileSystemService {
     constructor(workspaceRoot) {
         this.workspaceRoot = workspaceRoot;
@@ -48,6 +49,53 @@ class FileSystemService {
         if (!validPrefix || !validFile) {
             throw new Error(`Invalid request ${kind} path: ${relativePath}`);
         }
+        if (kind === 'file' && path.posix.basename(normalized) === ORDER_FILE) {
+            throw new Error(`"${ORDER_FILE}" is a reserved file name.`);
+        }
+    }
+    orderManifestPath() {
+        return path.join(this.workspaceRoot.fsPath, '.request', ORDER_FILE);
+    }
+    async readOrderManifest() {
+        try {
+            const raw = await fs.readFile(this.orderManifestPath(), 'utf8');
+            const parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return {};
+            }
+            const manifest = {};
+            for (const [key, value] of Object.entries(parsed)) {
+                if (Array.isArray(value)) {
+                    manifest[key] = value.filter((entry) => typeof entry === 'string');
+                }
+            }
+            return manifest;
+        }
+        catch {
+            return {};
+        }
+    }
+    async writeOrderManifest(manifest) {
+        const filePath = this.orderManifestPath();
+        await fs.mkdir(path.dirname(filePath), { recursive: true });
+        await fs.writeFile(filePath, JSON.stringify(manifest, null, 2), 'utf8');
+    }
+    async reorderChildren(parentPath, orderedNames) {
+        this.assertRequestPath(parentPath, 'folder');
+        const folderPath = path.join(this.workspaceRoot.fsPath, parentPath);
+        const entries = await fs.readdir(folderPath, { withFileTypes: true });
+        const realNames = new Set(entries
+            .filter(entry => (entry.isDirectory() || entry.name.toLowerCase().endsWith('.json')) && entry.name !== ORDER_FILE)
+            .map(entry => entry.name));
+        const cleanedOrder = orderedNames.filter(name => realNames.has(name));
+        for (const name of realNames) {
+            if (!cleanedOrder.includes(name)) {
+                cleanedOrder.push(name);
+            }
+        }
+        const manifest = await this.readOrderManifest();
+        manifest[parentPath] = cleanedOrder;
+        await this.writeOrderManifest(manifest);
     }
     toDisplayName(fileName) {
         return fileName.replace(/\.json$/i, '');
@@ -87,31 +135,42 @@ class FileSystemService {
         if (!(await this.exists(root))) {
             return [];
         }
-        return this.scanFolder(root.fsPath, '.request');
+        const manifest = await this.readOrderManifest();
+        return this.scanFolder(root.fsPath, '.request', manifest);
     }
-    async scanFolder(folderPath, relativeBase) {
+    async scanFolder(folderPath, relativeBase, manifest) {
         const entries = await fs.readdir(folderPath, { withFileTypes: true });
+        const folderNames = entries.filter(entry => entry.isDirectory()).map(entry => entry.name);
+        const fileNames = entries
+            .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith('.json') && entry.name !== ORDER_FILE)
+            .map(entry => entry.name);
+        const defaultOrder = [
+            ...[...folderNames].sort((left, right) => left.localeCompare(right)),
+            ...[...fileNames].sort((left, right) => left.localeCompare(right))
+        ];
+        const manifestOrder = Array.isArray(manifest[relativeBase]) ? manifest[relativeBase] : [];
+        const known = new Set(defaultOrder);
+        const orderedNames = [
+            ...manifestOrder.filter(name => known.has(name)),
+            ...defaultOrder.filter(name => !manifestOrder.includes(name))
+        ];
+        const directoryNames = new Set(folderNames);
         const result = [];
-        const folders = entries.filter(entry => entry.isDirectory()).sort((left, right) => left.name.localeCompare(right.name));
-        const files = entries.filter(entry => entry.isFile()).sort((left, right) => left.name.localeCompare(right.name));
-        for (const folder of folders) {
-            const childFolderPath = path.join(folderPath, folder.name);
-            result.push({
-                name: folder.name,
-                type: 'folder',
-                relativePath: path.posix.join(relativeBase, folder.name),
-                children: await this.scanFolder(childFolderPath, path.posix.join(relativeBase, folder.name))
-            });
-        }
-        for (const file of files) {
-            if (file.name.toLowerCase().endsWith('.json')) {
-                const filePath = path.join(folderPath, file.name);
-                const contents = await fs.readFile(filePath, 'utf8');
-                const parsed = this.normalizeRequestFile(JSON.parse(contents), path.posix.join(relativeBase, file.name));
+        for (const name of orderedNames) {
+            const childRelativePath = path.posix.join(relativeBase, name);
+            if (directoryNames.has(name)) {
                 result.push({
-                    name: this.toDisplayName(file.name),
+                    name,
+                    type: 'folder',
+                    relativePath: childRelativePath,
+                    children: await this.scanFolder(path.join(folderPath, name), childRelativePath, manifest)
+                });
+            }
+            else {
+                result.push({
+                    name: this.toDisplayName(name),
                     type: 'request',
-                    relativePath: path.posix.join(relativeBase, file.name)
+                    relativePath: childRelativePath
                 });
             }
         }

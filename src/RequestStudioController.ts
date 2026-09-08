@@ -29,6 +29,13 @@ export class RequestStudioController {
     this.fileSystemService = new FileSystemService(workspaceRoot);
     this.environmentService = new EnvironmentService();
     this.requestService = new RequestService(this.environmentService);
+    this.applyNetworkSettings();
+
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration('http') || event.affectsConfiguration('fer')) {
+        this.applyNetworkSettings();
+      }
+    }, null, this.context.subscriptions);
 
     const storedEnvironment = this.context.workspaceState.get<string | undefined>(STORAGE_KEY_ENV);
     if (storedEnvironment) {
@@ -45,6 +52,15 @@ export class RequestStudioController {
   private dispose() {
     this.requestWatcher?.dispose();
     this.environmentWatcher?.dispose();
+  }
+
+  private applyNetworkSettings() {
+    const httpConfig = vscode.workspace.getConfiguration('http');
+    const proxy = httpConfig.get<string>('proxy');
+    this.requestService.setProxyOverride(proxy && proxy.trim() ? proxy.trim() : undefined);
+
+    const timeoutMs = vscode.workspace.getConfiguration('fer').get<number>('requestTimeoutMs');
+    this.requestService.setTimeoutMs(timeoutMs);
   }
 
   private setupListeners() {
@@ -115,6 +131,9 @@ export class RequestStudioController {
           break;
         case 'moveFolderToFolder':
           await this.moveFolderToFolder(message.payload);
+          break;
+        case 'reorderItem':
+          await this.reorderItem(message.payload);
           break;
         case 'setEnvironment':
           this.stateManager.setActiveEnvironment(message.payload);
@@ -671,6 +690,49 @@ export class RequestStudioController {
     if (nextActivePath) {
       await this.openRequest(nextActivePath);
     }
+  }
+
+  private async reorderItem(payload: { itemPath?: string; itemType?: 'request' | 'folder'; targetParentPath?: string; orderedNames?: string[] }) {
+    const itemPath = payload?.itemPath;
+    const itemType = payload?.itemType;
+    const orderedNames = payload?.orderedNames;
+    if (!itemPath || !itemType || !Array.isArray(orderedNames)) {
+      return;
+    }
+
+    const targetParentPath = this.normalizeRequestFolder(payload?.targetParentPath || '.request');
+    const currentParent = itemPath.split('/').slice(0, -1).join('/') || '.request';
+
+    if (currentParent !== targetParentPath) {
+      const itemName = itemPath.split('/').pop() || '';
+      const destination = `${targetParentPath}/${itemName}`;
+
+      if (itemType === 'folder' && (targetParentPath === itemPath || targetParentPath.startsWith(`${itemPath}/`))) {
+        this.panel.webview.postMessage({ command: 'notification', payload: 'Cannot move a folder into itself.' });
+        return;
+      }
+
+      if (await this.fileSystemService.requestPathExists(destination)) {
+        this.panel.webview.postMessage({ command: 'notification', payload: 'An item with the same name already exists in target folder.' });
+        return;
+      }
+
+      const activeRequestPath = this.stateManager.getState().activeRequestPath;
+      if (itemType === 'request') {
+        const movedPath = await this.fileSystemService.moveRequestFile(itemPath, targetParentPath);
+        if (activeRequestPath === itemPath) {
+          this.stateManager.setActiveRequestPath(movedPath);
+        }
+      } else {
+        const movedFolderPath = await this.fileSystemService.moveRequestFolder(itemPath, targetParentPath);
+        if (activeRequestPath?.startsWith(`${itemPath}/`)) {
+          this.stateManager.setActiveRequestPath(`${movedFolderPath}${activeRequestPath.slice(itemPath.length)}`);
+        }
+      }
+    }
+
+    await this.fileSystemService.reorderChildren(targetParentPath, orderedNames);
+    await this.loadInitialData();
   }
 
   private async openFirstAvailableRequest() {
