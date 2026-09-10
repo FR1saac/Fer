@@ -17,15 +17,24 @@ export interface WebviewResponsePayload {
 export class WebviewSerializer {
   public static createHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {
     const asWebviewUri = (webview as any).asWebviewUri;
-    const styleUri = asWebviewUri
-      ? asWebviewUri.call(webview, vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'styles.css')))
-      : vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'styles.css'));
-    const scriptUri = asWebviewUri
-      ? asWebviewUri.call(webview, vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'main.js')))
-      : vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'main.js'));
-    const noResultsImageUri = asWebviewUri
-      ? asWebviewUri.call(webview, vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'no-results.jpg')))
-      : vscode.Uri.file(path.join(extensionUri.fsPath, 'media', 'no-results.jpg'));
+    const mediaUri = (...segments: string[]) => {
+      const fileUri = vscode.Uri.file(path.join(extensionUri.fsPath, 'media', ...segments));
+      return asWebviewUri ? asWebviewUri.call(webview, fileUri) : fileUri;
+    };
+
+    const styleUri = mediaUri('styles.css');
+    const scriptUri = mediaUri('main.js');
+    const noResultsImageUri = mediaUri('no-results.jpg');
+
+    const cmDir = 'vendor/codemirror';
+    const cmCssUri = mediaUri(cmDir, 'codemirror.css');
+    const cmFoldCssUri = mediaUri(cmDir, 'foldgutter.css');
+    const cmCoreUri = mediaUri(cmDir, 'codemirror.js');
+    const cmJsonModeUri = mediaUri(cmDir, 'javascript.js');
+    const cmFoldCodeUri = mediaUri(cmDir, 'foldcode.js');
+    const cmFoldGutterUri = mediaUri(cmDir, 'foldgutter.js');
+    const cmBraceFoldUri = mediaUri(cmDir, 'brace-fold.js');
+    const cmMatchBracketsUri = mediaUri(cmDir, 'matchbrackets.js');
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -33,6 +42,8 @@ export class WebviewSerializer {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Fer</title>
+  <link href="${cmCssUri}" rel="stylesheet" />
+  <link href="${cmFoldCssUri}" rel="stylesheet" />
   <link href="${styleUri}" rel="stylesheet" />
 </head>
 <body>
@@ -90,6 +101,12 @@ export class WebviewSerializer {
   </div>
   <div id="envVarTooltip" class="env-var-tooltip hidden" aria-hidden="true"></div>
   <div id="treeLabelTooltip" class="tree-label-tooltip hidden" aria-hidden="true"></div>
+  <script src="${cmCoreUri}"></script>
+  <script src="${cmJsonModeUri}"></script>
+  <script src="${cmFoldCodeUri}"></script>
+  <script src="${cmFoldGutterUri}"></script>
+  <script src="${cmBraceFoldUri}"></script>
+  <script src="${cmMatchBracketsUri}"></script>
   <script src="${scriptUri}"></script>
 </body>
 </html>`;

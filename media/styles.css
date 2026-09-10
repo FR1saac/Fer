@@ -413,6 +413,12 @@ body {
   gap: 10px;
 }
 
+.section-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .request-field {
   display: grid;
   gap: 4px;
@@ -624,6 +630,131 @@ body {
   min-height: 320px;
 }
 
+/* ---- CodeMirror: the Body editor (JSON folding, like Postman) ---- */
+.request-code-field .CodeMirror {
+  height: auto;
+  min-height: 240px;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 10px;
+  /* transparent so it shows the same panel colour as the other code fields */
+  background: transparent;
+  color: var(--fer-text);
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.request-code-field .CodeMirror-scrollbar-filler,
+.request-code-field .CodeMirror-gutter-filler {
+  background: transparent;
+}
+
+.request-code-field .CodeMirror-scroll {
+  min-height: 240px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.request-code-field .CodeMirror-lines {
+  padding: 12px 0 36px;
+}
+
+.CodeMirror ::-webkit-scrollbar {
+  display: none;
+}
+
+.CodeMirror-focused {
+  outline: 1px solid #6d859d;
+}
+
+/* the fullscreen Body editor fills its panel */
+.text-workbench-tab .CodeMirror {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: #f9f5ea;
+}
+
+.text-workbench-tab .CodeMirror-lines {
+  padding: 14px 0;
+}
+
+.CodeMirror-gutters {
+  background: transparent;
+  border-right: 0;
+}
+
+.CodeMirror-foldgutter {
+  width: 16px;
+}
+
+.CodeMirror-foldgutter-open,
+.CodeMirror-foldgutter-folded {
+  cursor: pointer;
+}
+
+.CodeMirror-foldgutter-open:after,
+.CodeMirror-foldgutter-folded:after {
+  color: var(--fer-muted);
+  font-size: 11px;
+  padding: 0 2px;
+}
+
+.CodeMirror-foldgutter-open:hover:after,
+.CodeMirror-foldgutter-folded:hover:after {
+  color: var(--fer-text);
+}
+
+.CodeMirror-foldmarker {
+  color: var(--fer-muted);
+  background: #ece4d0;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin: 0 1px;
+  font-family: 'Courier New', Courier, monospace;
+  text-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.CodeMirror-selected {
+  background: #d6e0ea;
+}
+
+.CodeMirror-focused .CodeMirror-selected {
+  background: #cddcec;
+}
+
+.CodeMirror-cursor {
+  border-left: 1px solid var(--fer-text);
+}
+
+.CodeMirror-matchingbracket {
+  color: inherit !important;
+  font-weight: 700;
+  background: #e4dcc4;
+}
+
+.cm-string {
+  color: #7a5b23;
+}
+
+.cm-property {
+  color: #35597a;
+}
+
+.cm-number,
+.cm-atom {
+  color: #8a5a2b;
+}
+
+.cm-fer-var {
+  color: #ff9f1c;
+}
+
 .save-button {
   min-height: 38px;
   padding: 0 16px;
@@ -647,6 +778,14 @@ body {
 .save-button.save-button-dirty {
   border-color: #b54844;
   box-shadow: 0 0 0 1px #b54844;
+}
+
+.save-button-inline {
+  background: #dbe6d6;
+}
+
+.save-button-inline:hover {
+  background: #cbdcc4;
 }
 
 .send-button-inline {
@@ -851,6 +990,13 @@ body {
 
 .inline-expand-button:hover {
   background: #f6f0e2;
+}
+
+/* the Body editor keeps a fold gutter on the left, so its expand button moves right */
+#openBodyFullscreen {
+  left: auto;
+  right: 10px;
+  bottom: 10px;
 }
 
 .hidden {

@@ -45,6 +45,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/vscode": "^1.90.0",
+    "codemirror": "^5.65.21",
     "typescript": "^5.9.3",
     "vscode": "^1.1.37"
   }
