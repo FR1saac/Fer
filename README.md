@@ -77,6 +77,8 @@ The URL, headers, body and both scripts are code editors:
 
 Right-click the request tree for *New Request*, *New Folder*, *Duplicate*, *Rename*,
 *Delete* and *Open JSON File*. Deleted requests and folders go to the trash.
+Right-clicking a folder also offers *Folder Page* and *Run Folder*, see
+[Folders: scripts and running a folder](#folders-scripts-and-running-a-folder).
 
 ## Requests
 
@@ -109,6 +111,7 @@ A request file looks like this (`.request/users/create-user.json`):
 - A URL without a scheme (`localhost:3000/users`) is sent as `http://`.
 - `ignoreSsl` skips TLS certificate checks for that one request (self-signed certificates).
 - A custom order made by dragging is stored in `.request/_order.json`.
+- The scripts of a folder are stored in a `_folder.json` file inside that folder.
 
 ### GraphQL
 
@@ -206,6 +209,57 @@ The results of `fer.test` are listed under **Tests** next to the response; a fai
 marks the request with a red dot in the tree. The **Snippets...** list above each script
 editor inserts ready-made pieces, and the editor suggests the members of `fer` as you type.
 
+### Folders: scripts and running a folder
+
+Right-click a folder and choose **Folder Page**. The page looks like a request, but it
+belongs to the folder:
+
+- **Folder Pre Script** and **Folder After Script** run for *every* request inside the
+  folder, sub-folders included - also when you send one of those requests on its own.
+  The order is: outer folder, inner folder, then the request's own script.
+  A folder with scripts is marked `JS` in the list.
+- **Run Folder** (or `Ctrl` + `Enter`) sends all requests of the folder one after another,
+  in the order of the list. The button turns into **Cancel** while the run is going.
+- **Run Result**, where a request shows its response, lists every request of the run with
+  its status and its tests. Click a row for the test details and the script output;
+  *Open request* shows that request with the response it got in the run.
+- *Run it N time(s)* repeats the whole folder; *Stop at the first failure* ends the run at
+  the first request that fails (no answer, a 5xx status, a script error or a failed test).
+
+*Run Folder* in the right-click menu opens the page and starts the run right away.
+Right-clicking the empty area below the list offers the same for all requests of the
+workspace: scripts for every request, and a run of everything.
+
+A typical folder script: every request in the folder gets the token, and none of them may
+answer with a server error.
+
+```js
+// Folder Pre Script
+fer.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + fer.environment.get('token') });
+```
+
+```js
+// Folder After Script
+fer.test('No server error', () => {
+  fer.expect(fer.response.code).to.be.below(500);
+});
+```
+
+During a run, values set with `fer.variables.set(...)` stay available to the requests that
+follow, and scripts can steer the run:
+
+```js
+// after script: keep asking until the job is done, then carry on with the next request
+if (fer.response.json().state !== 'done') {
+  fer.execution.setNextRequest('check-job');   // the name of a request in this folder
+}
+```
+
+```js
+fer.execution.setNextRequest(null);            // end the run after this request
+console.log(fer.info.iteration, 'of', fer.info.iterationCount);   // which pass this is
+```
+
 ### The language
 
 Scripts are ordinary modern JavaScript: loops, functions, classes, `try/catch`,
@@ -263,9 +317,10 @@ Older Postman styles keep working as well: `postman.setEnvironmentVariable(...)`
 helpers from earlier versions: `env.get/set/delete`, `request`, `response`,
 `assert.equal(...)`, `random.uuid()`.
 
-Not available, because Fer sends one request at a time and has no cloud account:
-the collection runner (`fer.execution.setNextRequest`, `fer.iterationData`),
-`fer.visualizer`, `fer.vault` and `fer.require` (Postman's package library).
+Not available, because Fer has no data files for runs and no cloud account:
+`fer.iterationData` (it is always empty), `fer.visualizer`, `fer.vault` and `fer.require`
+(Postman's package library). `fer.execution.setNextRequest` works while a
+[folder is run](#folders-scripts-and-running-a-folder).
 
 ### More examples
 
@@ -827,6 +882,15 @@ console.log(fer.info.requestId);     // ".request/users/create-user.json"
 if (!fer.environment.has('baseUrl')) {
   fer.execution.skipRequest();
 }
+```
+
+```js
+// any script, while a folder is run (Folder Page > Run Folder)
+console.log(fer.info.iteration);        // 0 in the first pass, 1 in the second...
+console.log(fer.info.iterationCount);   // how many passes were asked for
+
+fer.execution.setNextRequest('login');  // continue with the request named "login"
+fer.execution.setNextRequest(null);     // or: end the run after this request
 ```
 
 #### Loops, conditions, functions and waiting

@@ -360,7 +360,7 @@ function renderTree(nodes) {
     item.type = 'button';
     item.dataset.nodeType = node.type;
     item.dataset.nodePath = node.relativePath;
-    if (node.relativePath === activeRequestPath) {
+    if (node.relativePath === activeRequestPath || (node.type === 'folder' && node.relativePath === activeFolderPath)) {
       item.classList.add('selected');
     }
     if (node.type === 'folder' && node.relativePath === targetFolderPath) {
@@ -410,6 +410,14 @@ function renderTree(nodes) {
 
     item.appendChild(body);
 
+    if (node.type === 'folder' && node.hasScripts) {
+      const scriptsBadge = document.createElement('span');
+      scriptsBadge.className = 'tree-folder-scripts';
+      scriptsBadge.textContent = 'JS';
+      scriptsBadge.title = 'This folder has scripts that run for every request inside it (right-click: Folder Page)';
+      item.appendChild(scriptsBadge);
+    }
+
     if (node.status) {
       const statusDot = document.createElement('span');
       statusDot.className = `tree-status-dot tree-status-${node.status}`;
@@ -424,6 +432,7 @@ function renderTree(nodes) {
       }
 
       if (node.type === 'request') {
+        flushFolderEdits();
         selectNode('request', node.relativePath);
         // Unsaved edits are saved before leaving the request; untouched requests
         // are left alone so their files are not rewritten for no reason.
@@ -534,15 +543,20 @@ function setSendingState(isSending) {
     pendingSendPath = null;
   }
 
+  // While a request is in flight the button turns into "Cancel".
   const sendButton = document.getElementById('sendRequestPrimary');
-  if (!sendButton) {
-    return;
+  if (sendButton) {
+    sendButton.classList.toggle('is-loading', isSending);
+    sendButton.textContent = isSending ? 'Cancel' : 'Send Request';
+    sendButton.title = isSending ? 'Cancel the request that is in flight' : 'Send the request (Ctrl+Enter)';
   }
 
-  // While a request is in flight the button turns into "Cancel".
-  sendButton.classList.toggle('is-loading', isSending);
-  sendButton.textContent = isSending ? 'Cancel' : 'Send Request';
-  sendButton.title = isSending ? 'Cancel the request that is in flight' : 'Send the request (Ctrl+Enter)';
+  const runButton = document.getElementById('runFolderPrimary');
+  if (runButton) {
+    runButton.classList.toggle('is-loading', isSending);
+    runButton.textContent = isSending ? 'Cancel' : 'Run Folder';
+    runButton.title = isSending ? 'Stop what is being sent' : 'Send every request in this folder (Ctrl+Enter)';
+  }
 }
 
 // The code editors of the open request, by the id of their <textarea>.
@@ -818,6 +832,7 @@ function setFieldValue(id, text) {
 }
 
 function saveRequest() {
+  if (activeFolder) return saveFolder();
   if (!activeRequest) return false;
 
   clearErrors();
@@ -841,6 +856,10 @@ function saveRequest() {
 // Saves unsaved edits before an action that replaces the editor content
 // (creating, duplicating, renaming or moving requests), so they are not lost.
 function flushUnsavedEdits() {
+  if (activeFolder) {
+    flushFolderEdits();
+    return;
+  }
   if (!activeRequest || !isEditorDirty()) {
     return;
   }
@@ -858,6 +877,10 @@ function flushUnsavedEdits() {
 }
 
 function sendRequestFromEditor() {
+  if (activeFolder) {
+    runFolderFromPage();
+    return;
+  }
   if (!activeRequest) {
     return;
   }
@@ -957,12 +980,15 @@ function normalizeNewlines(text) {
 }
 
 function setSaveButtonDirty(isDirty) {
-  const saveButton = document.getElementById('saveRequestPrimary');
+  const saveButton = document.getElementById('saveRequestPrimary') || document.getElementById('saveFolderPrimary');
   if (!saveButton) return;
   saveButton.classList.toggle('save-button-dirty', isDirty);
 }
 
 function isEditorDirty() {
+  if (activeFolder) {
+    return isFolderDirty();
+  }
   const currentEditorState = readEditorState();
   if (!currentEditorState || !lastSavedEditorState) {
     return false;
@@ -1855,7 +1881,7 @@ function openRequestFieldWorkbench(fieldId, title) {
   openTextWorkbench({
     title,
     value: fieldValue(fieldId),
-    kind: EDITOR_FIELDS[fieldId]?.kind || 'text',
+    kind: (EDITOR_FIELDS[fieldId] || FOLDER_FIELDS[fieldId])?.kind || 'text',
     onApply: nextValue => {
       if (!document.getElementById(fieldId)) {
         return;
@@ -1993,6 +2019,621 @@ function renderResponsePayload(payload) {
   });
 }
 
+// ------------------------------------------------------------ folder page --
+// A folder has a page of its own: its pre and after scripts, which run for
+// every request inside the folder, and a Run button that sends all of its
+// requests one after another. The result of a run is shown where a request
+// shows its response.
+
+const FOLDER_FIELDS = {
+  folderPre: {
+    kind: 'script',
+    lineNumbers: true,
+    placeholder: "// Runs before every request in this folder.\n// fer.request.headers.upsert({ key: 'Authorization', value: 'Bearer {{token}}' });"
+  },
+  folderAfter: {
+    kind: 'script',
+    lineNumbers: true,
+    placeholder: "// Runs after every request in this folder.\n// fer.test('no server error', () => { fer.expect(fer.response.code).to.be.below(500); });"
+  }
+};
+
+// The folder whose page is open (null while a request is open).
+let activeFolder = null;
+let activeFolderPath = null;
+let lastSavedFolderState = null;
+// The last run of each folder, by folder path:
+// { entries, summary, running, total, iterations, current }
+const runResultsByFolder = Object.create(null);
+// Which rows of the run result on screen are expanded (by position in the run).
+const openRunEntries = new Set();
+// The folder whose run result is on screen, to skip re-renders that would reset the scroll position.
+let renderedRunFolder = null;
+// Set by "Run Folder" in the tree menu: run as soon as the page of this folder is open.
+let runFolderWhenOpened = null;
+// The run options are kept while the panel is open.
+const folderRunSettings = { iterations: 1, stopOnFailure: false };
+
+function folderStateFromFolder(folder) {
+  return {
+    pre: folder?.scripts?.pre || '',
+    after: folder?.scripts?.after || ''
+  };
+}
+
+function readFolderState() {
+  if (!activeFolder) {
+    return null;
+  }
+  const saved = folderStateFromFolder(activeFolder);
+  return {
+    pre: fieldValue('folderPre', saved.pre),
+    after: fieldValue('folderAfter', saved.after)
+  };
+}
+
+function sameFolderState(left, right) {
+  return !!left && !!right
+    && normalizeNewlines(left.pre) === normalizeNewlines(right.pre)
+    && normalizeNewlines(left.after) === normalizeNewlines(right.after);
+}
+
+function isFolderDirty() {
+  const current = readFolderState();
+  if (!current || !lastSavedFolderState) {
+    return false;
+  }
+  return !sameFolderState(current, lastSavedFolderState);
+}
+
+function saveFolder() {
+  if (!activeFolder) {
+    return false;
+  }
+  clearErrors();
+  vscode.postMessage({
+    command: 'saveFolder',
+    payload: { folderPath: activeFolder.relativePath, scripts: readFolderState() }
+  });
+  return true;
+}
+
+// Saves unsaved folder scripts before the page is replaced by something else.
+function flushFolderEdits() {
+  if (activeFolder && isFolderDirty()) {
+    saveFolder();
+  }
+}
+
+function openFolderPage(folderPath) {
+  flushUnsavedEdits();
+  vscode.postMessage({ command: 'openFolderPage', payload: folderPath });
+}
+
+function describeRequestCount(count) {
+  if (!count) {
+    return 'No requests in this folder yet';
+  }
+  return count === 1 ? '1 request' : `${count} requests`;
+}
+
+function folderDisplayPath(folder) {
+  return folder.relativePath === '.request'
+    ? 'Every request of this workspace'
+    : folder.relativePath.split('/').slice(1).join(' / ');
+}
+
+function updateFolderHeader() {
+  if (!activeFolder) {
+    return;
+  }
+  const name = document.getElementById('folderName');
+  const location = document.getElementById('folderLocation');
+  const count = document.getElementById('folderCount');
+  if (name) name.textContent = activeFolder.name;
+  if (location) location.textContent = folderDisplayPath(activeFolder);
+  if (count) count.textContent = describeRequestCount(Number(activeFolder.requestCount) || 0);
+}
+
+function readFolderRunOptions() {
+  const iterationsControl = document.getElementById('folderIterations');
+  const stopControl = document.getElementById('folderStopOnFailure');
+  if (iterationsControl) {
+    const value = Math.floor(Number(iterationsControl.value));
+    folderRunSettings.iterations = Number.isFinite(value) ? Math.max(1, Math.min(100, value)) : 1;
+    iterationsControl.value = String(folderRunSettings.iterations);
+  }
+  if (stopControl) {
+    folderRunSettings.stopOnFailure = stopControl.checked === true;
+  }
+  return { ...folderRunSettings };
+}
+
+function renderFolderPage(folder) {
+  if (!editorPanel) return;
+  destroyFieldEditors();
+  hideEnvTooltip();
+  clearErrors();
+  activeRequest = null;
+  lastSavedEditorState = null;
+  activeFolder = folder;
+
+  const saved = folderStateFromFolder(folder);
+  const textarea = (id, value) => `<textarea id="${id}" class="code-editor script-editor with-expand" spellcheck="false">\n${escapeHtml(value)}</textarea>`;
+  const snippetSelect = (id, phase) => {
+    const snippets = window.FerEditors?.snippets?.[phase] || [];
+    if (!snippets.length) {
+      return '';
+    }
+    const options = snippets.map((snippet, index) => `<option value="${index}">${escapeHtml(snippet.label)}</option>`).join('');
+    return `<select id="${id}" class="snippet-select" title="Insert a ready-made piece of script at the cursor" aria-label="Insert a snippet"><option value="">Snippets...</option>${options}</select>`;
+  };
+  const expandButton = (id, label) => `<button type="button" class="inline-expand-button" id="${id}" title="Open ${label} in a larger editor">⛶</button>`;
+
+  editorPanel.innerHTML = `
+    <section class="editor-section folder-page" id="folderPage">
+      <div class="section-header section-header-with-button">
+        <span>Folder</span>
+        <div class="section-header-actions">
+          <button id="saveFolderPrimary" type="button" class="save-button save-button-inline" title="Save the folder scripts (Ctrl+S)">Save</button>
+          <button id="runFolderPrimary" type="button" class="save-button send-button-inline" title="Send every request in this folder (Ctrl+Enter)">Run Folder</button>
+        </div>
+      </div>
+      <div class="folder-summary">
+        <div class="folder-name" id="folderName"></div>
+        <div class="folder-facts"><span id="folderLocation"></span><span class="folder-facts-separator">·</span><span id="folderCount"></span></div>
+      </div>
+      <div class="folder-run-options">
+        <label class="inline-toggle" for="folderIterations">Run it
+          <input id="folderIterations" class="folder-iterations" type="number" min="1" max="100" step="1" value="${folderRunSettings.iterations}" />
+          time(s)</label>
+        <label class="inline-toggle"><input id="folderStopOnFailure" type="checkbox" ${folderRunSettings.stopOnFailure ? 'checked' : ''} /> Stop at the first failure</label>
+      </div>
+      <div class="folder-hint">
+        Run Folder sends the requests of this folder one after another, in the order of the list on the left, sub-folders included.
+        The two scripts below belong to the folder: they run for every request inside it, also when you send one of them on its own.
+      </div>
+    </section>
+    <section class="editor-section">
+      <div class="section-header section-header-with-button">
+        <span>Folder Pre Script</span>
+        ${snippetSelect('folderPreSnippets', 'pre')}
+      </div>
+      <div class="section-note">Runs before each request in this folder, ahead of the request's own pre script.</div>
+      <div class="request-code-field">
+        <div class="code-field">
+          ${textarea('folderPre', saved.pre)}
+          ${expandButton('openFolderPreFullscreen', 'the folder pre script')}
+        </div>
+      </div>
+    </section>
+    <section class="editor-section">
+      <div class="section-header section-header-with-button">
+        <span>Folder After Script</span>
+        ${snippetSelect('folderAfterSnippets', 'after')}
+      </div>
+      <div class="section-note">Runs after each request in this folder answered, ahead of the request's own after script.</div>
+      <div class="request-code-field">
+        <div class="code-field">
+          ${textarea('folderAfter', saved.after)}
+          ${expandButton('openFolderAfterFullscreen', 'the folder after script')}
+        </div>
+      </div>
+    </section>
+  `;
+
+  updateFolderHeader();
+  setSendingState(isSendingRequest);
+
+  if (editorsAvailable()) {
+    const foldKey = `folder:${folder.relativePath}`;
+    foldStateByPath[foldKey] = foldStateByPath[foldKey] || Object.create(null);
+    Object.entries(FOLDER_FIELDS).forEach(([id, field]) => {
+      const element = document.getElementById(id);
+      if (!element) return;
+      foldStateByPath[foldKey][id] = foldStateByPath[foldKey][id] || Object.create(null);
+      fieldEditors[id] = window.FerEditors.create(element, field.kind, {
+        lineNumbers: field.lineNumbers,
+        placeholder: field.placeholder,
+        foldStore: foldStateByPath[foldKey][id],
+        onChange: updateUnsavedState
+      });
+    });
+  } else {
+    Object.keys(FOLDER_FIELDS).forEach(id => {
+      document.getElementById(id)?.addEventListener('input', updateUnsavedState);
+    });
+  }
+
+  [['folderPreSnippets', 'folderPre', 'pre'], ['folderAfterSnippets', 'folderAfter', 'after']].forEach(([selectId, fieldId, phase]) => {
+    const select = document.getElementById(selectId);
+    select?.addEventListener('change', () => {
+      const snippet = window.FerEditors?.snippets?.[phase]?.[Number(select.value)];
+      select.value = '';
+      if (snippet && fieldEditors[fieldId]) {
+        window.FerEditors.insertSnippet(fieldEditors[fieldId], snippet.code);
+      }
+    });
+  });
+
+  document.getElementById('openFolderPreFullscreen')?.addEventListener('click', () => openRequestFieldWorkbench('folderPre', 'Folder Pre Script'));
+  document.getElementById('openFolderAfterFullscreen')?.addEventListener('click', () => openRequestFieldWorkbench('folderAfter', 'Folder After Script'));
+  document.getElementById('saveFolderPrimary')?.addEventListener('click', () => saveFolder());
+  document.getElementById('runFolderPrimary')?.addEventListener('click', runFolderFromPage);
+  document.getElementById('folderIterations')?.addEventListener('change', readFolderRunOptions);
+  document.getElementById('folderStopOnFailure')?.addEventListener('change', readFolderRunOptions);
+
+  lastSavedFolderState = readFolderState();
+  updateUnsavedState();
+}
+
+// The right-hand column shows a response for a request and a run result for a folder.
+function setResponseMode(mode) {
+  const column = document.getElementById('responseColumn');
+  const title = document.getElementById('responseTitle');
+  if (!column || column.dataset.mode === mode) {
+    return;
+  }
+  column.dataset.mode = mode;
+  column.classList.toggle('response-folder-mode', mode === 'folder');
+  if (title) {
+    title.textContent = mode === 'folder' ? 'Run Result' : 'Response';
+  }
+  // Whatever was on screen belongs to the other mode.
+  renderedResponse = null;
+  renderedRunFolder = null;
+}
+
+function leaveFolderPage() {
+  activeFolder = null;
+  lastSavedFolderState = null;
+  openRunEntries.clear();
+  setResponseMode('request');
+}
+
+// Called for every state update while a folder page is the open page.
+function applyFolderState(folder, lookupChanged) {
+  const samePage = !!activeFolder
+    && activeFolder.relativePath === folder.relativePath
+    && !!document.getElementById('folderPage');
+  setResponseMode('folder');
+
+  if (samePage && sameFolderState(readFolderState(), folderStateFromFolder(folder))) {
+    // The page already shows these scripts (typically right after a save).
+    activeFolder = folder;
+    lastSavedFolderState = readFolderState();
+    updateFolderHeader();
+    updateUnsavedState();
+    clearErrors();
+    if (lookupChanged) refreshVariableHighlights();
+  } else if (samePage && isFolderDirty()) {
+    // The file changed in the background while there are unsaved edits: the edits win.
+    activeFolder = folder;
+    lastSavedFolderState = folderStateFromFolder(folder);
+    updateFolderHeader();
+    updateUnsavedState();
+    if (lookupChanged) refreshVariableHighlights();
+  } else {
+    openRunEntries.clear();
+    renderFolderPage(folder);
+  }
+
+  renderRunResult();
+
+  if (runFolderWhenOpened === folder.relativePath) {
+    runFolderWhenOpened = null;
+    if (!isSendingRequest) {
+      runFolderFromPage();
+    }
+  } else {
+    runFolderWhenOpened = null;
+  }
+}
+
+function runFolderFromPage() {
+  if (!activeFolder) {
+    return;
+  }
+  if (isSendingRequest) {
+    vscode.postMessage({ command: 'cancelRequest' });
+    return;
+  }
+
+  clearErrors();
+  const folderPath = activeFolder.relativePath;
+  const options = readFolderRunOptions();
+  runResultsByFolder[folderPath] = {
+    entries: [],
+    summary: null,
+    running: true,
+    total: null,
+    iterations: options.iterations,
+    current: null
+  };
+  openRunEntries.clear();
+  setSendingState(true);
+  renderRunResult(true);
+
+  // The extension saves unsaved scripts first, then runs what is on disk.
+  vscode.postMessage({
+    command: 'runFolder',
+    payload: {
+      folderPath,
+      scripts: isFolderDirty() ? readFolderState() : undefined,
+      iterations: options.iterations,
+      stopOnFailure: options.stopOnFailure
+    }
+  });
+}
+
+// ------------------------------------------------------------- run result --
+
+const RUN_OUTCOME_LABELS = {
+  success: 'Succeeded',
+  warning: 'Answered with a 4xx status',
+  error: 'Failed',
+  skipped: 'Skipped by a pre script',
+  cancelled: 'Cancelled'
+};
+
+function countRunTests(entries) {
+  const counts = { passed: 0, failed: 0, skipped: 0 };
+  entries.forEach(entry => (entry.tests || []).forEach(test => {
+    if (test.skipped) counts.skipped++;
+    else if (test.passed) counts.passed++;
+    else counts.failed++;
+  }));
+  return counts;
+}
+
+function runEntryMarkup(entry, run) {
+  const tests = Array.isArray(entry.tests) ? entry.tests : [];
+  const failedTests = tests.filter(test => !test.passed && !test.skipped).length;
+  const passedTests = tests.filter(test => test.passed && !test.skipped).length;
+  const method = String(entry.method || '').toUpperCase();
+  const dotClass = entry.outcome === 'success' || entry.outcome === 'warning' || entry.outcome === 'error'
+    ? `tree-status-${entry.outcome}`
+    : 'run-dot-neutral';
+  const statusText = entry.status
+    ? String(entry.status)
+    : entry.outcome === 'skipped' ? 'skipped' : entry.outcome === 'cancelled' ? 'cancelled' : 'not sent';
+  const testsChip = tests.length
+    ? `<span class="run-entry-tests ${failedTests ? 'run-entry-tests-failed' : 'run-entry-tests-passed'}" title="${passedTests} of ${tests.length} tests passed">${passedTests}/${tests.length}</span>`
+    : '';
+
+  const facts = [RUN_OUTCOME_LABELS[entry.outcome] || ''];
+  if (entry.status) {
+    facts.push(`${entry.status}${entry.statusText ? ` ${entry.statusText}` : ''}`);
+    facts.push(formatDuration(entry.timeMs));
+  }
+  const message = entry.message ? `<div class="run-entry-message">${escapeHtml(entry.message)}</div>` : '';
+  const testRows = tests.map(test => {
+    const state = test.skipped ? 'skip' : test.passed ? 'pass' : 'fail';
+    const label = test.skipped ? 'SKIP' : test.passed ? 'PASS' : 'FAIL';
+    const error = state === 'fail' && test.error ? `<div class="test-error">${escapeHtml(test.error)}</div>` : '';
+    return `<div class="test-row test-${state}"><span class="test-mark">${label}</span><span class="test-name">${escapeHtml(test.name)}</span>${error}</div>`;
+  }).join('');
+  const logLines = (Array.isArray(entry.logs) ? entry.logs : []).flatMap(line => String(line).split('\n'));
+  const logs = logLines.length
+    ? `<pre class="script-output-logs run-entry-logs">${logLines.map(line => `<span class="${scriptLogLineClass(line)}">${highlightEnvVariables(line)}</span>`).join('\n')}</pre>`
+    : '';
+
+  const passLabel = run.iterations > 1 && (entry.index === 0 || run.entries[entry.index - 1]?.iteration !== entry.iteration)
+    ? `<div class="run-pass-label">Pass ${entry.iteration + 1} of ${run.iterations}</div>`
+    : '';
+
+  return `${passLabel}
+    <details class="run-entry run-entry-${escapeHtml(entry.outcome)}" data-index="${entry.index}" ${openRunEntries.has(entry.index) ? 'open' : ''}>
+      <summary title="${escapeHtml(entry.name)}">
+        <span class="tree-status-dot ${dotClass}"></span>
+        <span class="tree-method tree-method-${escapeHtml(method.toLowerCase() || 'none')}">${escapeHtml(METHOD_BADGE_LABELS[method] || method)}</span>
+        <span class="run-entry-name">${escapeHtml(entry.name)}</span>
+        ${testsChip}
+        <span class="run-entry-status">${escapeHtml(statusText)}</span>
+      </summary>
+      <div class="run-entry-body">
+        <div class="run-entry-facts">${escapeHtml(facts.filter(Boolean).join(' · '))}</div>
+        ${message}
+        ${testRows ? `<div class="test-list">${testRows}</div>` : ''}
+        ${logs}
+        <button type="button" class="field-action run-entry-open" data-request-path="${escapeHtml(entry.requestPath)}" title="Open this request with the response it got in this run">Open request</button>
+      </div>
+    </details>`;
+}
+
+function runHeaderMarkup(run) {
+  const done = run.entries.length;
+  const failedRequests = run.entries.filter(entry => entry.outcome === 'error').length;
+  const tests = countRunTests(run.entries);
+  const testTotal = tests.passed + tests.failed;
+  const requestsValue = run.running && run.total ? `${done} / ${run.total}` : String(done);
+  const duration = run.summary ? formatDuration(run.summary.durationMs) : '-';
+
+  let stateClass = 'run-state-finished';
+  let stateText;
+  if (run.running) {
+    stateClass = 'run-state-running';
+    const currentName = run.current ? (findTreeNodeByPath(run.current.requestPath)?.name || '') : '';
+    stateText = currentName ? `Running ${run.current.index + 1}${run.total ? ` of ${run.total}` : ''}: ${currentName}` : 'Running...';
+  } else if (run.summary?.stoppedBecause) {
+    stateClass = 'run-state-stopped';
+    stateText = run.summary.stoppedBecause;
+  } else if (!done) {
+    stateText = 'There are no requests in this folder to run.';
+  } else if (failedRequests || tests.failed) {
+    stateClass = 'run-state-failed';
+    stateText = failedRequests === 1 ? 'Finished: 1 request failed.' : `Finished: ${failedRequests} requests failed.`;
+  } else {
+    stateClass = 'run-state-passed';
+    stateText = done === 1 ? 'Finished: the request went through.' : `Finished: all ${done} requests went through.`;
+  }
+
+  return `
+    <div class="run-metrics">
+      <div class="response-metric"><span class="response-metric-label">Requests</span><span class="response-metric-value" id="runRequests">${escapeHtml(requestsValue)}</span></div>
+      <div class="response-metric ${failedRequests ? 'response-status-error' : done && !run.running ? 'response-status-success' : ''}"><span class="response-metric-label">Failed</span><span class="response-metric-value" id="runFailed">${failedRequests}</span></div>
+      <div class="response-metric ${tests.failed ? 'response-status-error' : testTotal ? 'response-status-success' : ''}"><span class="response-metric-label">Tests</span><span class="response-metric-value" id="runTests">${testTotal ? `${tests.passed} / ${testTotal}` : '-'}</span></div>
+      <div class="response-metric"><span class="response-metric-label">Time</span><span class="response-metric-value" id="runTime">${escapeHtml(duration)}</span></div>
+    </div>
+    <div class="run-state ${stateClass}" id="runState">${run.running ? '<span class="response-loading-spinner" aria-hidden="true"></span>' : ''}<span>${escapeHtml(stateText)}</span></div>`;
+}
+
+// Shows the last run of the open folder. Skips the work when it is already on screen.
+function renderRunResult(force = false) {
+  if (!responsePanel || !activeFolder) {
+    return;
+  }
+  const folderPath = activeFolder.relativePath;
+  if (!force && renderedRunFolder === folderPath) {
+    return;
+  }
+  renderedRunFolder = folderPath;
+  openResponseFullscreenButton?.classList.add('hidden');
+  copyResponseButton?.classList.add('hidden');
+
+  const run = runResultsByFolder[folderPath];
+  if (!run) {
+    responsePanel.innerHTML = '<div class="run-empty">This folder was not run yet. Press Run Folder to send its requests and see how each of them went.</div>';
+    return;
+  }
+
+  responsePanel.innerHTML = `
+    <div class="run-result">
+      <div id="runHeader">${runHeaderMarkup(run)}</div>
+      <div class="run-entries" id="runEntries">${run.entries.map(entry => runEntryMarkup(entry, run)).join('')}</div>
+    </div>`;
+}
+
+function isRunOnScreen(folderPath) {
+  return !!activeFolder && activeFolder.relativePath === folderPath && renderedRunFolder === folderPath;
+}
+
+function updateRunHeader(folderPath) {
+  const header = document.getElementById('runHeader');
+  const run = runResultsByFolder[folderPath];
+  if (header && run && isRunOnScreen(folderPath)) {
+    header.innerHTML = runHeaderMarkup(run);
+  }
+}
+
+function handleRunMessage(command, payload) {
+  const folderPath = payload.folderPath;
+  if (!folderPath) {
+    return;
+  }
+  let run = runResultsByFolder[folderPath];
+  if (!run) {
+    run = runResultsByFolder[folderPath] = { entries: [], summary: null, running: true, total: null, iterations: 1, current: null };
+  }
+
+  if (command === 'runStarted') {
+    run.total = Number(payload.total) || 0;
+    run.iterations = Number(payload.iterations) || 1;
+    setSendingState(true);
+    updateRunHeader(folderPath);
+    return;
+  }
+
+  if (command === 'runRequestStarted') {
+    run.current = { index: Number(payload.index) || 0, requestPath: payload.requestPath };
+    updateRunHeader(folderPath);
+    return;
+  }
+
+  if (command === 'runProgress') {
+    const entry = payload.entry;
+    if (!entry) {
+      return;
+    }
+    run.entries.push(entry);
+    run.current = null;
+    if (payload.response && entry.requestPath) {
+      // Opening the request afterwards shows the response it got in this run.
+      responseCacheByRequest[entry.requestPath] = payload.response;
+      if (!activeFolder && entry.requestPath === activeRequestPath) {
+        renderResponsePayload(payload.response);
+      }
+    }
+    if (isRunOnScreen(folderPath)) {
+      const list = document.getElementById('runEntries');
+      if (list) {
+        list.insertAdjacentHTML('beforeend', runEntryMarkup(entry, run));
+        list.lastElementChild?.scrollIntoView({ block: 'nearest' });
+      }
+      updateRunHeader(folderPath);
+    }
+    return;
+  }
+
+  if (command === 'runFinished') {
+    run.running = false;
+    run.current = null;
+    run.summary = payload.summary || null;
+    setSendingState(false);
+    updateRunHeader(folderPath);
+  }
+}
+
+// A run that never started (e.g. its scripts could not be saved) leaves no half-open result behind.
+function abandonUnstartedRuns() {
+  Object.keys(runResultsByFolder).forEach(folderPath => {
+    const run = runResultsByFolder[folderPath];
+    if (run.running) {
+      if (run.entries.length) {
+        run.running = false;
+        run.current = null;
+      } else {
+        delete runResultsByFolder[folderPath];
+      }
+    }
+  });
+  if (activeFolder) {
+    renderRunResult(true);
+  }
+}
+
+function clearRunResult() {
+  if (!activeFolder) {
+    return;
+  }
+  const run = runResultsByFolder[activeFolder.relativePath];
+  if (run?.running) {
+    renderNotification('The run is still going. Cancel it first.');
+    return;
+  }
+  delete runResultsByFolder[activeFolder.relativePath];
+  openRunEntries.clear();
+  renderRunResult(true);
+}
+
+// Rows of the run result: remember which are open, and open a request from its row.
+responsePanel?.addEventListener('toggle', event => {
+  const row = event.target instanceof Element ? event.target.closest('.run-entry') : null;
+  if (!row) {
+    return;
+  }
+  const index = Number(row.dataset.index);
+  if (row.open) {
+    openRunEntries.add(index);
+  } else {
+    openRunEntries.delete(index);
+  }
+}, true);
+
+responsePanel?.addEventListener('click', event => {
+  const button = event.target instanceof Element ? event.target.closest('.run-entry-open') : null;
+  if (!button) {
+    return;
+  }
+  const requestPath = button.dataset.requestPath;
+  if (!requestPath) {
+    return;
+  }
+  flushFolderEdits();
+  selectNode('request', requestPath);
+  vscode.postMessage({ command: 'openRequest', payload: requestPath });
+});
+
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -2005,6 +2646,8 @@ function escapeHtml(value) {
 function applyState(payload) {
   const previousActiveRequestPath = activeRequestPath;
   activeRequestPath = payload.activeRequestPath || null;
+  const incomingFolder = payload.activeFolder || null;
+  activeFolderPath = incomingFolder ? incomingFolder.relativePath : null;
 
   const nextLookup = payload.variableLookup || {};
   const lookupChanged = JSON.stringify(nextLookup) !== JSON.stringify(variableLookup)
@@ -2018,6 +2661,15 @@ function applyState(payload) {
   renderEnvironmentOptions(payload.environments, payload.activeEnvironmentId);
   renderTargetFolder(payload.targetFolderPath);
   renderTree(payload.requestTree || []);
+
+  if (incomingFolder) {
+    applyFolderState(incomingFolder, lookupChanged);
+    return;
+  }
+  if (activeFolder) {
+    leaveFolderPage();
+  }
+  runFolderWhenOpened = null;
 
   const incomingRequest = payload.activeRequest || null;
   const sameRequest = !!incomingRequest && !!activeRequest && previousActiveRequestPath === activeRequestPath;
@@ -2069,7 +2721,16 @@ function handleMessage(event) {
       break;
     case 'sendAborted':
       setSendingState(false);
-      renderResponseForActiveRequest(true);
+      abandonUnstartedRuns();
+      if (!activeFolder) {
+        renderResponseForActiveRequest(true);
+      }
+      break;
+    case 'runStarted':
+    case 'runRequestStarted':
+    case 'runProgress':
+    case 'runFinished':
+      handleRunMessage(message.command, message.payload || {});
       break;
     case 'response': {
       const payload = message.payload || {};
@@ -2079,7 +2740,7 @@ function handleMessage(event) {
         responseCacheByRequest[requestPath] = payload;
       }
       // Only show it when its request is still the one on screen.
-      if (!requestPath || requestPath === activeRequestPath) {
+      if (!activeFolder && (!requestPath || requestPath === activeRequestPath)) {
         renderResponsePayload(payload);
       }
       break;
@@ -2161,6 +2822,22 @@ function openTreeContextMenu(event, nodeType, nodePath) {
       vscode.postMessage({ command: 'createFolderInFolder', payload: folderTarget });
     }
   });
+
+  if (scopeType === 'folder' || scopeType === 'root') {
+    const isRoot = scopeType === 'root' || scopePath === '.request';
+    const pagePath = isRoot ? '.request' : scopePath;
+    items.push({
+      label: isRoot ? 'Page of All Requests' : 'Folder Page',
+      action: () => openFolderPage(pagePath)
+    });
+    items.push({
+      label: isRoot ? 'Run All Requests' : 'Run Folder',
+      action: () => {
+        runFolderWhenOpened = pagePath;
+        openFolderPage(pagePath);
+      }
+    });
+  }
 
   if (scopeType === 'folder' && scopePath !== '.request') {
     items.push({
@@ -2334,6 +3011,10 @@ window.addEventListener('blur', closeTreeContextMenu);
 notificationPanel?.addEventListener('click', clearNotification);
 
 clearResponseButton?.addEventListener('click', () => {
+  if (activeFolder) {
+    clearRunResult();
+    return;
+  }
   clearCachedResponse(activeRequestPath);
   renderResponseForActiveRequest(true);
 });

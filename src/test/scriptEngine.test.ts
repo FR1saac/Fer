@@ -838,7 +838,7 @@ test('features Fer does not have say so clearly', async () => {
   `);
   assert.equal(result.nextRequest, 'other');
   assert.deepEqual(result.logs, [
-    'WARN: fer.execution.setNextRequest("other") has no effect: Fer sends one request at a time.',
+    'WARN: fer.execution.setNextRequest("other") only has an effect while a folder is run.',
     'WARN: fer.visualizer is not available in Fer.',
     'undefined {} 0 1',
     'fer.vault is not available in Fer.',

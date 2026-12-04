@@ -45,7 +45,16 @@ export interface ScriptRunInput {
   variables: ScriptVariables;
   request: ScriptRequest;
   response?: ScriptResponse;
-  info: { requestName: string; requestId: string };
+  info: {
+    requestName: string;
+    requestId: string;
+    /** Which pass of a folder run this is (0 for the first, and for a single send). */
+    iteration?: number;
+    /** How many passes the folder run makes (1 for a single send). */
+    iterationCount?: number;
+    /** True while a folder is being run, where fer.execution.setNextRequest() has an effect. */
+    inFolderRun?: boolean;
+  };
   network: ScriptNetworkSettings;
   cookies: StoredCookie[];
 }

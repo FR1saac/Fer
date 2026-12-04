@@ -1,6 +1,16 @@
 import * as path from 'path';
 import * as fs from 'fs/promises';
-import { COLLECTION_VARIABLES_FILE, ENVIRONMENT_ROOT, EnvironmentFile, GLOBALS_FILE, REQUEST_ROOT, RequestFile, RequestTreeNode } from '../types';
+import {
+  COLLECTION_VARIABLES_FILE,
+  ENVIRONMENT_ROOT,
+  EnvironmentFile,
+  FOLDER_SETTINGS_FILE,
+  FolderSettings,
+  GLOBALS_FILE,
+  REQUEST_ROOT,
+  RequestFile,
+  RequestTreeNode
+} from '../types';
 
 const ORDER_FILE = '_order.json';
 
@@ -295,12 +305,17 @@ export class FileSystemService {
     return Promise.all(orderedNames.map(async (name): Promise<RequestTreeNode> => {
       const childRelativePath = path.posix.join(relativeBase, name);
       if (directoryNames.has(name)) {
-        return {
+        const folderNode: RequestTreeNode = {
           name,
           type: 'folder',
           relativePath: childRelativePath,
           children: await this.scanFolder(path.join(folderPath, name), childRelativePath, manifest)
         };
+        const scripts = (await this.readFolderSettings(childRelativePath)).scripts;
+        if (scripts.pre.trim() || scripts.after.trim()) {
+          folderNode.hasScripts = true;
+        }
+        return folderNode;
       }
 
       const node: RequestTreeNode = {
@@ -536,6 +551,60 @@ export class FileSystemService {
     const filePath = this.environmentAbsolutePath(environment.id);
     await fs.mkdir(path.dirname(filePath), { recursive: true });
     await fs.writeFile(filePath, JSON.stringify(environment, null, 2) + '\n', 'utf8');
+  }
+
+  // ------------------------------------------------------ folder settings --
+
+  /** Where a folder keeps its own scripts. Works for the root folder too. */
+  public folderSettingsAbsolutePath(folderPath: string): string {
+    return path.join(this.resolveRequestPath(folderPath, 'folder'), FOLDER_SETTINGS_FILE);
+  }
+
+  /** The scripts of a folder. A folder without a settings file has empty scripts. */
+  public async readFolderSettings(folderPath: string): Promise<FolderSettings> {
+    const empty: FolderSettings = { scripts: { pre: '', after: '' } };
+    let contents: string;
+    try {
+      contents = await fs.readFile(this.folderSettingsAbsolutePath(folderPath), 'utf8');
+    } catch {
+      return empty;
+    }
+    try {
+      const parsed = JSON.parse(stripBom(contents));
+      return {
+        scripts: {
+          pre: typeof parsed?.scripts?.pre === 'string' ? parsed.scripts.pre : '',
+          after: typeof parsed?.scripts?.after === 'string' ? parsed.scripts.after : ''
+        }
+      };
+    } catch {
+      // A broken settings file must not stop requests from being sent.
+      return empty;
+    }
+  }
+
+  /** Saves the scripts of a folder. With both scripts empty the settings file is removed. */
+  public async writeFolderSettings(folderPath: string, settings: FolderSettings): Promise<void> {
+    const filePath = this.folderSettingsAbsolutePath(folderPath);
+    const scripts = {
+      pre: typeof settings?.scripts?.pre === 'string' ? settings.scripts.pre : '',
+      after: typeof settings?.scripts?.after === 'string' ? settings.scripts.after : ''
+    };
+    if (!scripts.pre.trim() && !scripts.after.trim()) {
+      await fs.rm(filePath, { force: true });
+      return;
+    }
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, JSON.stringify({ scripts }, null, 2) + '\n', 'utf8');
+  }
+
+  /**
+   * The folders a request sits in, from the root down to its own folder,
+   * e.g. ".request", ".request/auth", ".request/auth/admin".
+   */
+  public static ancestorFolders(requestPath: string): string[] {
+    const segments = FileSystemService.normalizeRelativePath(requestPath).split('/').slice(0, -1);
+    return segments.map((_segment, index) => segments.slice(0, index + 1).join('/'));
   }
 
   // ------------------------------------------- globals & collection variables --

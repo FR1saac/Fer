@@ -165,12 +165,12 @@
       eventName: value('"prerequest" or "test"'),
       requestName: value('name of the request'),
       requestId: value('path of the request file'),
-      iteration: value('always 0'),
-      iterationCount: value('always 1')
+      iteration: value('which pass of a folder run this is, from 0'),
+      iterationCount: value('how many passes the folder run makes')
     }),
     execution: value('control the run', {
       skipRequest: call('skipRequest()', 'pre script: do not send the request', { noArguments: true }),
-      setNextRequest: call('setNextRequest(name)', 'has no effect in Fer')
+      setNextRequest: call('setNextRequest(name)', 'folder run: continue with this request, or null to stop')
     }),
     iterationData: value('data of a collection run (empty in Fer)', {
       get: call('get(name)', 'always undefined'),
@@ -257,7 +257,8 @@
       { label: 'Change the body', code: "const body = JSON.parse(fer.request.body.raw || '{}');\nbody.id = fer.variables.replaceIn('{{$guid}}');\nfer.request.body.update(body);" },
       { label: 'Log in first and keep the token', code: "const login = await fer.sendRequest({\n  url: '{{baseUrl}}/login',\n  method: 'POST',\n  header: { 'Content-Type': 'application/json' },\n  body: { mode: 'raw', raw: JSON.stringify({ username: 'user', password: 'pass' }) }\n});\nfer.environment.set('token', login.json().token);" },
       { label: 'Sign the request (HMAC)', code: "const CryptoJS = require('crypto-js');\nconst signature = CryptoJS.HmacSHA256(fer.request.body.raw, fer.environment.get('secret')).toString();\nfer.request.headers.upsert({ key: 'X-Signature', value: signature });" },
-      { label: 'Skip this request', code: "if (!fer.environment.get('token')) {\n  fer.execution.skipRequest();\n}" }
+      { label: 'Skip this request', code: "if (!fer.environment.get('token')) {\n  fer.execution.skipRequest();\n}" },
+      { label: 'Folder run: only in the first pass', code: "if (fer.info.iteration === 0) {\n  \n}" }
     ],
     after: [
       { label: 'Status code is 200', code: "fer.test('Status code is 200', () => {\n  fer.response.to.have.status(200);\n});" },
@@ -270,7 +271,9 @@
       { label: 'Save a value from the response', code: "const data = fer.response.json();\nfer.environment.set('token', data.token);" },
       { label: 'Check every item in a list', code: "fer.test('Every item has an id', () => {\n  for (const item of fer.response.json().items) {\n    fer.expect(item).to.have.property('id');\n  }\n});" },
       { label: 'Send another request', code: "fer.sendRequest('{{baseUrl}}/status', (error, res) => {\n  fer.test('Follow-up request works', () => {\n    fer.expect(error).to.equal(null);\n    fer.expect(res).to.have.status(200);\n  });\n});" },
-      { label: 'Convert XML to an object', code: "const data = xml2Json(fer.response.text());\nconsole.log(data);" }
+      { label: 'Convert XML to an object', code: "const data = xml2Json(fer.response.text());\nconsole.log(data);" },
+      { label: 'Folder run: go to another request next', code: "fer.execution.setNextRequest('request name');" },
+      { label: 'Folder run: stop the run here', code: "fer.execution.setNextRequest(null);" }
     ]
   };
 

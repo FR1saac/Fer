@@ -3,13 +3,14 @@ import * as path from 'path';
 import { CookieJar } from './services/CookieJar';
 import { EnvironmentService, PersistentScope } from './services/EnvironmentService';
 import { FileSystemService, sanitizeFileName } from './services/FileSystemService';
-import { RequestRunner, RunResult } from './services/RequestRunner';
+import { FolderRunner } from './services/FolderRunner';
+import { FolderScripts, RequestRunner, RunOptions, RunResult } from './services/RequestRunner';
 import { RequestService } from './services/RequestService';
 import { ScriptEngine, ScriptNetworkSettings } from './services/ScriptEngine';
 import { StateManager } from './services/StateManager';
 import { listDynamicVariableNames } from './services/variables';
 import { createWebviewHtml } from './webview/webviewHtml';
-import { ENVIRONMENT_ROOT, REQUEST_ROOT, RequestFile, RequestStatus, RequestTreeNode, ResponsePayload } from './types';
+import { ENVIRONMENT_ROOT, FolderPage, FolderRunSummary, REQUEST_ROOT, RequestFile, RequestStatus, RequestTreeNode, ResponsePayload } from './types';
 
 const STORAGE_KEY_ENV = 'fer.requestStudio.activeEnvironmentId';
 const STORAGE_KEY_REQUEST = 'fer.requestStudio.activeRequestPath';
@@ -31,6 +32,7 @@ export class RequestStudioController implements vscode.Disposable {
   private readonly requestService = new RequestService();
   private readonly scriptEngine = new ScriptEngine();
   private readonly requestRunner: RequestRunner;
+  private readonly folderRunner: FolderRunner;
   private readonly stateManager = new StateManager();
   private readonly disposables: vscode.Disposable[] = [];
   private readonly requestStatuses = new Map<string, RequestStatus>();
@@ -59,6 +61,7 @@ export class RequestStudioController implements vscode.Disposable {
       await vscode.workspace.fs.delete(vscode.Uri.file(absolutePath), { recursive: true, useTrash: true });
     });
     this.requestRunner = new RequestRunner(this.environmentService, this.scriptEngine, this.requestService);
+    this.folderRunner = new FolderRunner(this.requestRunner);
     this.requestService.setUserAgent(`Fer/${context.extension.packageJSON.version ?? '0.0.0'}`);
     this.applySettings();
 
@@ -183,10 +186,14 @@ export class RequestStudioController implements vscode.Disposable {
         await this.sendActiveRequest(message.payload);
         return;
       }
+      if (message.command === 'runFolder') {
+        await this.runFolder(message.payload);
+        return;
+      }
 
       await this.enqueue(() => this.dispatch(message));
     } catch (error) {
-      if (message.command === 'sendRequestWithAutosave') {
+      if (message.command === 'sendRequestWithAutosave' || message.command === 'runFolder') {
         // Never leave the panel stuck on "Sending...".
         this.post({ command: 'sendAborted' });
       }
@@ -263,6 +270,12 @@ export class RequestStudioController implements vscode.Disposable {
       case 'clearCookies':
         this.cookieJar.clear();
         this.notify('Cookies cleared.');
+        break;
+      case 'openFolderPage':
+        await this.openFolderPage(payload);
+        break;
+      case 'saveFolder':
+        await this.saveFolder(payload?.folderPath, payload?.scripts);
         break;
       case 'openRequestFile':
         await this.openRequestFile(typeof payload === 'string' ? payload : undefined);
@@ -350,12 +363,36 @@ export class RequestStudioController implements vscode.Disposable {
       }
     }
 
+    // An open folder page follows the folder: refresh it, or close it when the folder is gone.
+    const activeFolder = this.stateManager.getState().activeFolder;
+    if (activeFolder) {
+      this.stateManager.setActiveFolder(await this.loadFolderPage(activeFolder.relativePath));
+    }
+
     this.refreshState();
+  }
+
+  /** Builds what the folder page shows. Returns undefined when the folder does not exist (any more). */
+  private async loadFolderPage(folderPath: string): Promise<FolderPage | undefined> {
+    const tree = this.stateManager.getState().requestTree;
+    const isRoot = folderPath === REQUEST_ROOT;
+    const node = isRoot ? undefined : findNode(tree, folderPath);
+    if (!isRoot && (!node || node.type !== 'folder')) {
+      return undefined;
+    }
+    const settings = await this.fileSystemService.readFolderSettings(folderPath);
+    return {
+      name: isRoot ? 'All requests' : path.posix.basename(folderPath),
+      relativePath: folderPath,
+      scripts: settings.scripts,
+      requestCount: listRequestPaths(isRoot ? tree : node?.children ?? []).length
+    };
   }
 
   private refreshState() {
     const state = this.stateManager.getState();
-    if (this.initialRequestRestored && state.activeRequestPath !== this.rememberedRequestPath) {
+    // While a folder page is open the last request stays the remembered one.
+    if (this.initialRequestRestored && !state.activeFolder && state.activeRequestPath !== this.rememberedRequestPath) {
       this.rememberedRequestPath = state.activeRequestPath;
       void this.context.workspaceState.update(STORAGE_KEY_REQUEST, state.activeRequestPath);
     }
@@ -372,6 +409,7 @@ export class RequestStudioController implements vscode.Disposable {
         activeEnvironmentId: state.activeEnvironmentId,
         activeRequestPath: state.activeRequestPath,
         activeRequest: state.activeRequest,
+        activeFolder: state.activeFolder,
         targetFolderPath: state.targetFolderPath,
         variableLookup,
         variableSources,
@@ -410,6 +448,11 @@ export class RequestStudioController implements vscode.Disposable {
     if (movedTarget) {
       this.stateManager.setTargetFolderPath(movedTarget);
     }
+    const movedFolderPage = remap(state.activeFolder?.relativePath);
+    if (movedFolderPage && state.activeFolder) {
+      // reload() fills in the rest; the path is what identifies the page.
+      this.stateManager.setActiveFolder({ ...state.activeFolder, relativePath: movedFolderPage, name: path.posix.basename(movedFolderPage) });
+    }
 
     for (const [knownPath, status] of Array.from(this.requestStatuses.entries())) {
       const moved = remap(knownPath);
@@ -430,6 +473,9 @@ export class RequestStudioController implements vscode.Disposable {
     }
     if (isInside(state.targetFolderPath)) {
       this.stateManager.setTargetFolderPath(REQUEST_ROOT);
+    }
+    if (isInside(state.activeFolder?.relativePath)) {
+      this.stateManager.setActiveFolder(undefined);
     }
     for (const knownPath of Array.from(this.requestStatuses.keys())) {
       if (isInside(knownPath)) {
@@ -858,10 +904,8 @@ export class RequestStudioController implements vscode.Disposable {
     let result: RunResult;
     try {
       result = await this.requestRunner.run(snapshot, {
-        signal: abortController.signal,
-        persistVariables: scopes => this.persistVariables(scopes),
-        cookieJar: this.rememberCookies ? this.cookieJar : undefined,
-        network: this.scriptNetwork
+        ...(await this.requestRunOptions(requestPath)),
+        signal: abortController.signal
       });
     } catch (error: any) {
       result = {
@@ -876,7 +920,8 @@ export class RequestStudioController implements vscode.Disposable {
           scriptOutput: { logs: [] },
           tests: []
         },
-        status: 'error'
+        status: 'error',
+        locals: {}
       };
     } finally {
       this.activeSend = undefined;
@@ -888,6 +933,145 @@ export class RequestStudioController implements vscode.Disposable {
 
     const response: ResponsePayload = { ...result.payload, requestPath };
     this.post({ command: 'response', payload: response });
+    this.refreshState();
+  }
+
+  /** What every send needs: the scripts of the folders around the request, cookies, saving variables. */
+  private async requestRunOptions(requestPath: string | undefined): Promise<RunOptions> {
+    return {
+      persistVariables: scopes => this.persistVariables(scopes),
+      cookieJar: this.rememberCookies ? this.cookieJar : undefined,
+      network: this.scriptNetwork,
+      folderScripts: requestPath ? await this.folderScriptsFor(requestPath) : []
+    };
+  }
+
+  /** The scripts of the folders a request sits in, outermost first. Folders without scripts are left out. */
+  private async folderScriptsFor(requestPath: string): Promise<FolderScripts[]> {
+    const result: FolderScripts[] = [];
+    for (const folderPath of FileSystemService.ancestorFolders(requestPath)) {
+      const scripts = (await this.fileSystemService.readFolderSettings(folderPath)).scripts;
+      if (scripts.pre.trim() || scripts.after.trim()) {
+        result.push({
+          name: folderPath === REQUEST_ROOT ? 'All requests' : path.posix.basename(folderPath),
+          pre: scripts.pre,
+          after: scripts.after
+        });
+      }
+    }
+    return result;
+  }
+
+  // -------------------------------------------------------------- folders --
+
+  private async openFolderPage(folderPath: unknown) {
+    const normalized = this.normalizeRequestFolder(folderPath);
+    const page = await this.loadFolderPage(normalized);
+    if (!page) {
+      this.notifyError('That folder does not exist any more.');
+      return;
+    }
+    this.stateManager.setActiveFolder(page);
+    this.stateManager.setTargetFolderPath(normalized);
+    this.refreshState();
+  }
+
+  /** Saves the scripts of a folder. Returns false when they could not be saved. */
+  private async saveFolder(folderPath: unknown, scripts: unknown): Promise<boolean> {
+    const normalized = this.normalizeRequestFolder(folderPath);
+    const raw = (scripts ?? {}) as { pre?: unknown; after?: unknown };
+    try {
+      await this.fileSystemService.writeFolderSettings(normalized, {
+        scripts: {
+          pre: typeof raw.pre === 'string' ? raw.pre : '',
+          after: typeof raw.after === 'string' ? raw.after : ''
+        }
+      });
+    } catch (error: any) {
+      this.showValidationErrors([`Could not save the folder: ${error?.message ?? error}`]);
+      return false;
+    }
+
+    this.stateManager.setRequestTree(await this.fileSystemService.readRequestTree());
+    if (this.stateManager.getState().activeFolder?.relativePath === normalized) {
+      this.stateManager.setActiveFolder(await this.loadFolderPage(normalized));
+    }
+    this.refreshState();
+    return true;
+  }
+
+  /** Runs every request of a folder, one after another, reporting each result as it comes in. */
+  private async runFolder(payload?: { folderPath?: unknown; scripts?: unknown; iterations?: unknown; stopOnFailure?: unknown }) {
+    if (this.activeSend) {
+      return;
+    }
+
+    const folderPath = this.normalizeRequestFolder(payload?.folderPath);
+    // Save unsaved scripts first and read the list of requests while holding the queue.
+    const requestPaths = await this.enqueue(async (): Promise<string[] | undefined> => {
+      if (payload?.scripts && !(await this.saveFolder(folderPath, payload.scripts))) {
+        return undefined;
+      }
+      const tree = await this.fileSystemService.readRequestTree();
+      this.stateManager.setRequestTree(tree);
+      const node = folderPath === REQUEST_ROOT ? undefined : findNode(tree, folderPath);
+      if (folderPath !== REQUEST_ROOT && !node) {
+        this.notifyError('That folder does not exist any more.');
+        return undefined;
+      }
+      return listRequestPaths(folderPath === REQUEST_ROOT ? tree : node?.children ?? []);
+    }).catch(error => {
+      this.notifyError(error);
+      return undefined;
+    });
+
+    if (!requestPaths || this.activeSend) {
+      this.post({ command: 'sendAborted' });
+      return;
+    }
+
+    const abortController = new AbortController();
+    this.activeSend = abortController;
+    const iterations = Math.max(1, Math.min(100, Math.floor(Number(payload?.iterations) || 1)));
+    this.post({ command: 'runStarted', payload: { folderPath, total: requestPaths.length * iterations, iterations } });
+
+    let summary: FolderRunSummary;
+    try {
+      summary = await this.folderRunner.run({
+        folderPath,
+        requestPaths,
+        iterations,
+        stopOnFailure: payload?.stopOnFailure === true,
+        signal: abortController.signal,
+        readRequest: requestPath => this.fileSystemService.readRequestFile(requestPath),
+        requestOptions: requestPath => this.requestRunOptions(requestPath),
+        onRequestStart: info => this.post({ command: 'runRequestStarted', payload: { folderPath, ...info } }),
+        onEntry: (entry, result) => {
+          if (entry.outcome === 'success' || entry.outcome === 'warning' || entry.outcome === 'error') {
+            this.requestStatuses.set(entry.requestPath, entry.outcome);
+          }
+          // The response travels along, so opening the request afterwards shows what it answered.
+          const response: ResponsePayload | undefined = result ? { ...result.payload, requestPath: entry.requestPath } : undefined;
+          this.post({ command: 'runProgress', payload: { folderPath, entry, response } });
+        }
+      });
+    } catch (error: any) {
+      summary = {
+        folderPath,
+        requests: 0,
+        failedRequests: 0,
+        passedTests: 0,
+        failedTests: 0,
+        skippedTests: 0,
+        durationMs: 0,
+        cancelled: false,
+        stoppedBecause: `The run failed: ${error?.message ?? String(error)}`
+      };
+    } finally {
+      this.activeSend = undefined;
+    }
+
+    this.post({ command: 'runFinished', payload: { folderPath, summary } });
     this.refreshState();
   }
 
@@ -987,6 +1171,21 @@ function findNode(nodes: RequestTreeNode[], relativePath: string): RequestTreeNo
     }
   }
   return undefined;
+}
+
+/** Every request below these nodes, in the order the tree shows them. Broken files are left out. */
+function listRequestPaths(nodes: RequestTreeNode[]): string[] {
+  const result: string[] = [];
+  for (const node of nodes) {
+    if (node.type === 'request') {
+      if (!node.invalid) {
+        result.push(node.relativePath);
+      }
+    } else if (node.children) {
+      result.push(...listRequestPaths(node.children));
+    }
+  }
+  return result;
 }
 
 function findFirstRequestPath(nodes: RequestTreeNode[]): string | undefined {

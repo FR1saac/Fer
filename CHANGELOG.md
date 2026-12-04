@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- **Folder Page**: right-click a folder and choose *Folder Page* to open a page for the
+  folder. It looks like a request, with a **Folder Pre Script** and a **Folder After Script**
+  that run for every request inside the folder (sub-folders included), also when one of
+  those requests is sent on its own. Folders with scripts are marked `JS` in the list.
+  The scripts are stored in a `_folder.json` file inside the folder.
+- **Run Folder**: sends all requests of a folder one after another, in the order of the
+  list. The **Run Result** shows every request with its status and tests; a row opens to
+  show the test details and script output, and *Open request* shows that request with the
+  response it got. A run can be repeated several times, stopped at the first failure, and
+  cancelled. *Run Folder* is also in the right-click menu of a folder.
+- The empty area below the list offers the same for the whole workspace: scripts for every
+  request, and a run of all requests.
+- During a run `fer.variables` values travel from request to request,
+  `fer.execution.setNextRequest('name')` jumps to another request (or ends the run with
+  `null`), and `fer.info.iteration` / `fer.info.iterationCount` tell which pass it is.
+- Two new snippets for folder runs, and a real-VS-Code check of the folder page.
+
 ## 0.3.5
 
 ### Fixed

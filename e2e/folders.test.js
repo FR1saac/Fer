@@ -43,12 +43,12 @@ describe('duplicating folders', () => {
   };
 
   it('the folder menu offers Duplicate Folder; requests and the empty area do not', async () => {
-    assert.deepEqual(await menuItems(folder('auth')), ['New Request', 'New Folder', 'Duplicate Folder', 'Rename Folder', 'Delete Folder']);
+    assert.deepEqual(await menuItems(folder('auth')), ['New Request', 'New Folder', 'Folder Page', 'Run Folder', 'Duplicate Folder', 'Rename Folder', 'Delete Folder']);
     await page.keyboard.press('Escape');
     assert.ok(!(await menuItems('.tree-item.request:has(.tree-label:text-is("other"))')).includes('Duplicate Folder'));
     await page.keyboard.press('Escape');
     await page.click('#requestTree', { button: 'right', position: { x: 120, y: 700 } });
-    assert.deepEqual(await page.$$eval('.tree-context-item', items => items.map(item => item.textContent)), ['New Request', 'New Folder']);
+    assert.deepEqual(await page.$$eval('.tree-context-item', items => items.map(item => item.textContent)), ['New Request', 'New Folder', 'Page of All Requests', 'Run All Requests']);
     await page.keyboard.press('Escape');
   });
 

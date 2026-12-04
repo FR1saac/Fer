@@ -49,6 +49,8 @@ export interface RequestTreeNode {
   /** True when the request file exists but is not valid JSON. */
   invalid?: boolean;
   status?: RequestStatus;
+  /** True for a folder that has its own pre or after script. */
+  hasScripts?: boolean;
   children?: RequestTreeNode[];
 }
 
@@ -79,4 +81,58 @@ export interface ResponsePayload {
   scriptOutput: { logs: string[] };
   /** Results of fer.test(...) from the pre and after scripts, in the order they ran. */
   tests: TestResult[];
+}
+
+// ------------------------------------------------------------------ folders --
+
+/** Settings of a folder (its scripts), stored in the folder itself. */
+export const FOLDER_SETTINGS_FILE = '_folder.json';
+
+export interface FolderSettings {
+  /** Run for every request in the folder: pre before it is sent, after when it answered. */
+  scripts: RequestScripts;
+}
+
+/** What the folder page shows. */
+export interface FolderPage {
+  name: string;
+  relativePath: string;
+  scripts: RequestScripts;
+  /** Requests in the folder, including the ones in its sub-folders. */
+  requestCount: number;
+}
+
+/** One request of a folder run. */
+export interface FolderRunEntry {
+  /** Position in the run, starting at 0. */
+  index: number;
+  /** Which pass over the folder this was, starting at 0. */
+  iteration: number;
+  requestPath: string;
+  name: string;
+  method: string;
+  status: number;
+  statusText: string;
+  timeMs: number;
+  /** success / warning (4xx) / error, or why nothing was sent. */
+  outcome: RequestStatus | 'skipped' | 'cancelled';
+  /** Explanation when no response was received. */
+  message?: string;
+  tests: TestResult[];
+  logs: string[];
+}
+
+export interface FolderRunSummary {
+  folderPath: string;
+  /** Requests that were run (a request run in two iterations counts twice). */
+  requests: number;
+  /** Requests that ended in an error: no response, a script error or a failed test. */
+  failedRequests: number;
+  passedTests: number;
+  failedTests: number;
+  skippedTests: number;
+  durationMs: number;
+  cancelled: boolean;
+  /** Why the run ended before all requests were sent, when it did. */
+  stoppedBecause?: string;
 }

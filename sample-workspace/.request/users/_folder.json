@@ -1,0 +1,6 @@
+{
+  "scripts": {
+    "pre": "// Runs before every request in this folder.\nfer.request.headers.upsert({ key: 'X-Sent-By', value: 'Fer' });",
+    "after": "// Runs after every request in this folder.\nfer.test('No server error', () => {\n  fer.expect(fer.response.code).to.be.below(500);\n});"
+  }
+}

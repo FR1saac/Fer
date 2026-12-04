@@ -5,7 +5,8 @@
 // Code), loads Fer from this folder, and drives the panel through VS Code's
 // debugging port. It covers the things only real VS Code can prove: that the
 // panel loads under VS Code's security policy, that keys such as Ctrl+Z,
-// Ctrl+C/V and Ctrl + behave, and that VS Code itself does not zoom.
+// Ctrl+C/V and Ctrl + behave, that VS Code itself does not zoom, and that a
+// folder page opens, saves its scripts and runs its folder.
 //
 //   npm run test:vscode
 //
@@ -13,6 +14,7 @@
 const { spawn } = require('child_process');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { chromium } = require('playwright-core');
@@ -90,6 +92,24 @@ async function check(name, action) {
     scripts: { pre: '', after: '' },
     ignoreSsl: false
   }, null, 2));
+  // A folder whose requests go to a server on this machine, to run a folder without internet.
+  const seen = [];
+  const localServer = http.createServer((req, res) => {
+    seen.push({ url: req.url, folderHeader: req.headers['x-folder'] });
+    res.writeHead(req.url === '/second' ? 404 : 200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ path: req.url }));
+  });
+  await new Promise(resolve => localServer.listen(0, '127.0.0.1', resolve));
+  const localUrl = `http://127.0.0.1:${localServer.address().port}`;
+  for (const name of ['first', 'second']) {
+    fs.mkdirSync(path.join(workspace, '.request', 'localrun'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, '.request', 'localrun', `${name}.json`), JSON.stringify({
+      name,
+      request: { method: 'GET', url: `${localUrl}/${name}`, headers: {}, body: '' },
+      scripts: { pre: '', after: '' },
+      ignoreSsl: false
+    }, null, 2));
+  }
   fs.mkdirSync(SHOTS, { recursive: true });
 
   const code = spawn(findVsCode(), [
@@ -291,6 +311,55 @@ async function check(name, action) {
       assert.equal(await windowZoom(), before, 'and went back');
     });
 
+    await check('right-clicking a folder offers its page, and the page opens with both script editors drawn completely', async () => {
+      await fer.locator('.tree-item.folder:has(.tree-label:text-is("localrun"))').click({ button: 'right' });
+      const items = await fer.locator('.tree-context-item').allTextContents();
+      assert.ok(items.includes('Folder Page') && items.includes('Run Folder'), `menu: ${items.join(', ')}`);
+      await fer.locator('.tree-context-item:text-is("Folder Page")').click();
+      await fer.waitForFunction(() => document.getElementById('folderName')?.textContent === 'localrun');
+      await sleep(400);
+      assert.equal(await fer.locator('#folderCount').textContent(), '2 requests');
+      assert.equal(await fer.locator('#responseTitle').textContent(), 'Run Result');
+      for (const id of ['folderPre', 'folderAfter']) {
+        const editor = await textFits(id);
+        assert.ok(editor.fits && editor.height >= 100, `${id}: ${JSON.stringify(editor)}`);
+      }
+    });
+
+    await check('typing a folder script and Ctrl+S saves it in the folder', async () => {
+      await focusEnd('folderPre');
+      await page.keyboard.type("fer.request.headers.upsert({ key: 'X-Folder', value: 'real' });");
+      await focusEnd('folderAfter');
+      await page.keyboard.type("fer.test('answered', () => { fer.expect(fer.response.code).to.be.below(500); });");
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Control+s');
+      await sleep(900);
+      const saved = JSON.parse(fs.readFileSync(path.join(workspace, '.request', 'localrun', '_folder.json'), 'utf8'));
+      assert.equal(saved.scripts.pre, "fer.request.headers.upsert({ key: 'X-Folder', value: 'real' });");
+      assert.match(saved.scripts.after, /^fer\.test\('answered'/);
+      assert.equal(await fer.locator('.tree-item.folder:has(.tree-label:text-is("localrun")) .tree-folder-scripts').count(), 1);
+    });
+
+    await check('Run Folder sends the requests of the folder and lists how each went', async () => {
+      await fer.locator('#runFolderPrimary').click();
+      await fer.waitForFunction(() => document.querySelectorAll('.run-entry').length === 2 && !document.querySelector('.run-state-running'), null, { timeout: 20000 });
+      await sleep(300);
+      assert.deepEqual(seen, [{ url: '/first', folderHeader: 'real' }, { url: '/second', folderHeader: 'real' }]);
+      assert.deepEqual(await fer.locator('.run-entry-status').allTextContents(), ['200', '404']);
+      assert.deepEqual(await fer.locator('.run-entry-tests').allTextContents(), ['1/1', '1/1']);
+      assert.equal(await fer.locator('#runState').textContent(), 'Finished: all 2 requests went through.');
+      await fer.locator('.run-entry >> nth=1').locator('summary').click();
+      await shot('5-folder-run');
+    });
+
+    await check('a request opened from the run shows the response it got', async () => {
+      await fer.locator('.run-entry >> nth=1').locator('.run-entry-open').click();
+      await fer.waitForFunction(() => document.getElementById('requestName')?.value === 'second');
+      await sleep(300);
+      assert.equal(await fer.locator('#responseTitle').textContent(), 'Response');
+      assert.match(await fer.locator('#responsePanel .response-metric-value >> nth=0').textContent(), /404/);
+    });
+
     await check('no errors were logged by the panel', async () => {
       const errors = await fer.evaluate(() => window.__ferErrors || []);
       assert.deepEqual(errors, []);
@@ -302,6 +371,7 @@ async function check(name, action) {
       await browser.close().catch(() => {});
     }
     code.kill();
+    localServer.close();
     await sleep(1500);
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     process.exitCode = failed ? 1 : 0;

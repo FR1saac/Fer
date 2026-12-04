@@ -18,6 +18,23 @@ export interface RunResult {
   /** Tree badge for the request. Undefined when nothing was sent. */
   status?: RequestStatus;
   cancelled?: boolean;
+  /** A pre script called fer.execution.skipRequest(). */
+  skipped?: boolean;
+  /** The fer.variables.set(...) values after the scripts ran (carried along a folder run). */
+  locals: Record<string, unknown>;
+  /**
+   * What fer.execution.setNextRequest() was last called with: a request name,
+   * null to stop the run, or undefined when it was not called.
+   */
+  nextRequest?: string | null;
+}
+
+/** The scripts of a folder the request sits in. */
+export interface FolderScripts {
+  /** Shown in error messages, e.g. the folder name. */
+  name: string;
+  pre: string;
+  after: string;
 }
 
 export interface RunOptions {
@@ -32,6 +49,16 @@ export interface RunOptions {
   cookieJar?: CookieJar;
   /** Proxy, timeout and user agent for requests that scripts send themselves. */
   network?: ScriptNetworkSettings;
+  /**
+   * Scripts of the folders around the request, outermost first. Like in Postman
+   * they run for every request inside: folder pre scripts before the request's
+   * own pre script, folder after scripts before the request's own after script.
+   */
+  folderScripts?: FolderScripts[];
+  /** Starting fer.variables values (a folder run passes them from request to request). */
+  locals?: Record<string, unknown>;
+  /** Set while a folder is being run. */
+  folderRun?: { iteration: number; iterationCount: number };
 }
 
 const PLACEHOLDER_PREFIX = '__FER_PLACEHOLDER__';
@@ -39,7 +66,7 @@ const PERSISTENT_SCOPES: PersistentScope[] = ['environment', 'globals', 'collect
 
 /**
  * Runs one request end to end:
- * validate -> pre script -> resolve {{variables}} -> send -> after script.
+ * validate -> pre scripts -> resolve {{variables}} -> send -> after scripts.
  *
  * The request file passed in is never modified, so whatever a pre script does
  * to the request only affects this one send and is never written back to disk.
@@ -55,8 +82,10 @@ export class RequestRunner {
     const logs: string[] = [];
     const tests: TestResult[] = [];
     const jar = options.cookieJar;
+    const folderScripts = options.folderScripts ?? [];
     /** fer.variables.set(...) values: they live from the pre script to the after script. */
-    let locals: Record<string, unknown> = {};
+    let locals: Record<string, unknown> = { ...(options.locals ?? {}) };
+    let nextRequest: string | null | undefined;
 
     const fail = (body: string, extra: Partial<RunResult> = {}): RunResult => ({
       payload: {
@@ -70,6 +99,8 @@ export class RequestRunner {
         scriptOutput: { logs },
         tests
       },
+      locals,
+      nextRequest,
       ...extra
     });
 
@@ -105,7 +136,13 @@ export class RequestRunner {
           },
           request,
           response,
-          info: { requestName: requestFile.name, requestId: requestFile.relativePath ?? requestFile.name },
+          info: {
+            requestName: requestFile.name,
+            requestId: requestFile.relativePath ?? requestFile.name,
+            iteration: options.folderRun?.iteration ?? 0,
+            iterationCount: options.folderRun?.iterationCount ?? 1,
+            inFolderRun: !!options.folderRun
+          },
           network: { ...options.network, ignoreSsl: requestFile.ignoreSsl === true },
           cookies: jar?.all() ?? []
         }, options.signal);
@@ -121,6 +158,9 @@ export class RequestRunner {
       logs.push(...result.logs);
       tests.push(...result.tests);
       locals = result.variables.local;
+      if (result.nextRequest !== undefined) {
+        nextRequest = result.nextRequest;
+      }
 
       const changedScopes = PERSISTENT_SCOPES.filter(scope =>
         this.environmentService.replaceScopeValues(scope, result.variables[scope]));
@@ -140,6 +180,12 @@ export class RequestRunner {
       return { result, failure };
     };
 
+    // Folder scripts first (outermost folder first), then the request's own script.
+    const scriptChain = (kind: 'pre' | 'after') => [
+      ...folderScripts.map(folder => ({ script: folder[kind], where: ` in folder "${folder.name}"` })),
+      { script: requestFile.scripts[kind], where: '' }
+    ].filter(item => typeof item.script === 'string' && item.script.trim());
+
     let requestContext: ScriptRequest = {
       method: requestFile.request.method,
       url: requestFile.request.url,
@@ -148,18 +194,20 @@ export class RequestRunner {
     };
 
     try {
-      // ---- pre script ----
-      const pre = await runScript('prerequest', requestFile.scripts.pre, requestContext);
-      if (pre.failure) {
-        const message = `Pre script error${pre.failure.where}: ${pre.failure.message}`;
-        logs.push(message);
-        return fail(message, { status: 'error' });
+      // ---- pre scripts ----
+      for (const item of scriptChain('pre')) {
+        const pre = await runScript('prerequest', item.script, requestContext);
+        if (pre.failure) {
+          const message = `Pre script error${item.where}${pre.failure.where}: ${pre.failure.message}`;
+          logs.push(message);
+          return fail(message, { status: 'error' });
+        }
+        if (pre.result.skipRequest) {
+          logs.push(`The request was skipped by the pre script${item.where}.`);
+          return fail('The request was not sent: the pre script called fer.execution.skipRequest().', { skipped: true });
+        }
+        requestContext = pre.result.request;
       }
-      if (pre.result.skipRequest) {
-        logs.push('The request was skipped by the pre script.');
-        return fail('The request was not sent: the pre script called fer.execution.skipRequest().');
-      }
-      requestContext = pre.result.request;
 
       // ---- resolve variables ----
       const missing = new Set<string>();
@@ -208,18 +256,22 @@ export class RequestRunner {
           ? 'warning'
           : 'success';
 
-      // ---- after script ----
-      const after = await runScript('test', requestFile.scripts.after, requestContext, {
+      // ---- after scripts ----
+      const response: ScriptResponse = {
         status: result.status,
         statusText: result.statusText,
         headers: result.headers,
         body: result.body,
         timeMs: result.timeMs,
         size: result.size
-      });
-      if (after.failure) {
-        logs.push(`After script error${after.failure.where}: ${after.failure.message}`);
-        status = 'error';
+      };
+      for (const item of scriptChain('after')) {
+        const after = await runScript('test', item.script, requestContext, response);
+        if (after.failure) {
+          // One failing script does not stop the others from running.
+          logs.push(`After script error${item.where}${after.failure.where}: ${after.failure.message}`);
+          status = 'error';
+        }
       }
       if (tests.some(test => !test.passed && !test.skipped)) {
         status = 'error';
@@ -236,7 +288,9 @@ export class RequestRunner {
           scriptOutput: { logs },
           tests
         },
-        status
+        status,
+        locals,
+        nextRequest
       };
     } catch (error) {
       if (error instanceof ScriptCancelledError) {

@@ -83,9 +83,9 @@ export function createWebviewHtml(webview: vscode.Webview, extensionUri: vscode.
       <div class="editor-errors" id="editorErrorPanel" role="alert"></div>
       <div class="editor" id="editorPanel">Loading...</div>
     </div>
-    <div class="response">
+    <div class="response" id="responseColumn">
       <div class="response-header response-header-with-action">
-        <span>Response</span>
+        <span id="responseTitle">Response</span>
         <span class="response-header-actions">
           <button id="copyResponseButton" class="sidebar-button hidden" type="button" title="Copy the response body">Copy</button>
           <button id="clearResponseButton" class="sidebar-button" type="button">Clear</button>

@@ -750,8 +750,8 @@ export class ScriptSandbox {
     const fer: Record<string, unknown> = {
       info: {
         eventName: input.phase,
-        iteration: 0,
-        iterationCount: 1,
+        iteration: input.info.iteration ?? 0,
+        iterationCount: input.info.iterationCount ?? 1,
         requestName: input.info.requestName,
         requestId: input.info.requestId
       },
@@ -774,10 +774,16 @@ export class ScriptSandbox {
       sendRequest: (spec: unknown, callback?: (error: unknown, response?: unknown) => void) => this.sendRequest(spec, callback),
       execution: {
         location: Object.assign([input.info.requestName], { current: input.info.requestName }),
-        /** Fer runs one request at a time, so there is no "next" request; the name is only recorded. */
+        /**
+         * While a folder is run: continue with the named request instead of the
+         * next one in the list, or stop the run with null. A single send has no
+         * "next" request, so there it only leaves a note.
+         */
         setNextRequest: (name: string | null) => {
-          this.nextRequest = name === null ? null : String(name);
-          this.hooks.log(`WARN: fer.execution.setNextRequest(${JSON.stringify(name)}) has no effect: Fer sends one request at a time.`);
+          this.nextRequest = name === null || name === undefined ? null : String(name);
+          if (!input.info.inFolderRun) {
+            this.hooks.log(`WARN: fer.execution.setNextRequest(${JSON.stringify(name)}) only has an effect while a folder is run.`);
+          }
         },
         skipRequest: () => {
           if (input.phase !== 'prerequest') {
