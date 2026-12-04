@@ -1,179 +1,157 @@
-import * as vm from 'vm';
+import * as path from 'path';
+import { Worker } from 'worker_threads';
+import { ScriptRunInput, ScriptRunOutput, ScriptTestResult, WorkerMessage } from './script/types';
 
-export interface RuntimeEnvironment {
-  get(key: string): string | undefined;
-  set(key: string, value: string): void;
-  delete(key: string): void;
-}
+export * from './script/types';
 
-export interface ScriptContext {
-  env: RuntimeEnvironment;
-  request: {
-    method: string;
-    url: string;
-    headers: Record<string, string>;
-    body: string;
-  };
-  response: {
-    status: number;
-    headers: Record<string, string>;
-    body: any;
-  };
-}
-
-export interface ScriptRunResult {
+export interface ScriptRunResult extends ScriptRunOutput {
   logs: string[];
+  tests: ScriptTestResult[];
 }
 
 export class ScriptExecutionError extends Error {
-  public readonly logs: string[];
+  /** Line of the script (1 based) where it failed, when known. */
+  public readonly line: number | undefined;
+  /** Everything the script produced before it failed. */
+  public readonly partial: ScriptRunResult | undefined;
 
-  constructor(message: string, logs: string[]) {
+  constructor(message: string, line?: number, partial?: ScriptRunResult) {
     super(message);
     this.name = 'ScriptExecutionError';
-    this.logs = logs;
+    this.line = line;
+    this.partial = partial;
+  }
+
+  /** " (line 3)" or an empty string, for building messages. */
+  public get where(): string {
+    return this.line ? ` (line ${this.line})` : '';
   }
 }
 
+export class ScriptCancelledError extends Error {
+  constructor() {
+    super('Script cancelled.');
+    this.name = 'ScriptCancelledError';
+  }
+}
+
+const DEFAULT_TIMEOUT_MS = 10000;
+
+/**
+ * Runs the pre and after scripts.
+ *
+ * Each script runs in its own worker thread with the full `fer` API (the same
+ * shape as Postman's `pm`): variables, the request and response, tests,
+ * `fer.expect`, `fer.sendRequest`, timers, async/await and a set of libraries.
+ * The thread is ended when the script takes longer than the time limit, so even
+ * an endless loop cannot freeze VS Code.
+ *
+ * The script context is NOT a security boundary, which is why Fer is disabled
+ * in untrusted workspaces.
+ */
 export class ScriptEngine {
-  public run(script: string, context: ScriptContext): ScriptRunResult {
-    if (!script || !script.trim()) {
-      return { logs: [] };
+  private timeoutMs = DEFAULT_TIMEOUT_MS;
+
+  public setTimeoutMs(timeoutMs: number | undefined) {
+    if (typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      this.timeoutMs = timeoutMs;
+    }
+  }
+
+  /**
+   * Runs a script. Resolves with what the script did; rejects with a
+   * ScriptExecutionError (which still carries the partial results) when the
+   * script threw, or ran out of time.
+   */
+  public run(input: ScriptRunInput, signal?: AbortSignal): Promise<ScriptRunResult> {
+    if (!input.script || !input.script.trim()) {
+      return Promise.resolve({
+        logs: [],
+        tests: [],
+        variables: input.variables,
+        request: input.request,
+        cookies: input.cookies,
+        skipRequest: false
+      });
     }
 
     const logs: string[] = [];
-    const sandbox = this.createSandbox(context, logs);
-    const vmContext = vm.createContext(sandbox);
-    const vmScript = new vm.Script(script);
-    try {
-      vmScript.runInContext(vmContext, {
-        timeout: 1000,
-        displayErrors: true
+    const tests: ScriptTestResult[] = [];
+    const timeoutMs = this.timeoutMs;
+
+    return new Promise<ScriptRunResult>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new ScriptCancelledError());
+        return;
+      }
+
+      let settled = false;
+      const worker = new Worker(path.join(__dirname, 'script', 'scriptWorker.js'), {
+        workerData: input,
+        // Scripts write through fer/console, never to the real stdout.
+        stdout: true,
+        stderr: true
       });
-    } catch (error: any) {
-      throw new ScriptExecutionError(error?.message ?? String(error), [...logs]);
-    }
 
-    return { logs };
-  }
+      const partial = (output?: ScriptRunOutput): ScriptRunResult => ({
+        logs: [...logs],
+        tests: tests.filter(Boolean),
+        variables: output?.variables ?? input.variables,
+        request: output?.request ?? input.request,
+        cookies: output?.cookies ?? input.cookies,
+        skipRequest: output?.skipRequest ?? false,
+        nextRequest: output?.nextRequest
+      });
 
-  private createSandbox(context: ScriptContext, logs: string[]) {
-    const formatValue = (value: any) => {
-      if (typeof value === 'string') return value;
-      try {
-        return JSON.stringify(value);
-      } catch {
-        return String(value);
-      }
-    };
-
-    const formatArgs = (args: any[]) => args.map(arg => {
-      if (typeof arg === 'string') return arg;
-      try {
-        return JSON.stringify(arg);
-      } catch {
-        return String(arg);
-      }
-    }).join(' ');
-
-    const logAssertion = (label: string, passed: boolean, details: string) => {
-      logs.push(`${label} - ${passed ? 'OK' : 'FAIL'} (${details})`);
-    };
-
-    return {
-      env: {
-        get: (key: string) => context.env.get(key),
-        set: (key: string, value: string) => context.env.set(key, value),
-        delete: (key: string) => context.env.delete(key)
-      },
-      request: context.request,
-      response: context.response,
-      assert: {
-        equal: (actual: any, expected: any, message?: string) => {
-          const label = message ?? 'assert.equal';
-          const details = `expected=${formatValue(expected)}, actual=${formatValue(actual)}`;
-          if (actual !== expected) {
-            logAssertion(label, false, details);
-            throw new Error(label);
-          }
-          logAssertion(label, true, details);
-        },
-        true: (value: any, message?: string) => {
-          const label = message ?? 'assert.true';
-          const details = `actual=${formatValue(value)}`;
-          if (value !== true) {
-            logAssertion(label, false, details);
-            throw new Error(label);
-          }
-          logAssertion(label, true, details);
-        },
-        false: (value: any, message?: string) => {
-          const label = message ?? 'assert.false';
-          const details = `actual=${formatValue(value)}`;
-          if (value !== false) {
-            logAssertion(label, false, details);
-            throw new Error(label);
-          }
-          logAssertion(label, true, details);
-        },
-        exists: (value: any, message?: string) => {
-          const label = message ?? 'assert.exists';
-          const details = `actual=${formatValue(value)}`;
-          if (value === undefined || value === null) {
-            logAssertion(label, false, details);
-            throw new Error(label);
-          }
-          logAssertion(label, true, details);
+      const settle = (action: () => void) => {
+        if (settled) {
+          return;
         }
-      },
-      random: {
-        uuid: () => this.uuid(),
-        int: (min: number, max: number) => this.int(min, max),
-        string: (length = 12) => this.string(length)
-      },
-      print: (...args: any[]) => {
-        logs.push(formatArgs(args));
-      },
-      console: {
-        log: (...args: any[]) => {
-          logs.push(formatArgs(args));
-        },
-        info: (...args: any[]) => {
-          logs.push(formatArgs(args));
-        },
-        warn: (...args: any[]) => {
-          logs.push(`WARN: ${formatArgs(args)}`);
-        },
-        error: (...args: any[]) => {
-          logs.push(`ERROR: ${formatArgs(args)}`);
-        }
-      }
-    };
-  }
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        void worker.terminate();
+        action();
+      };
 
-  private uuid(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      return crypto.randomUUID();
-    }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-      const r = (Math.random() * 16) | 0;
-      const v = c === 'x' ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
+      const onAbort = () => settle(() => reject(new ScriptCancelledError()));
+      const timer = setTimeout(() => {
+        const limit = timeoutMs >= 1000 ? `${Math.round(timeoutMs / 100) / 10} seconds` : `${timeoutMs} ms`;
+        settle(() => reject(new ScriptExecutionError(
+          `The script was stopped because it ran longer than ${limit}. Check for a loop that never ends, a timer that is never cleared or a request that does not answer (setting: fer.scriptTimeoutMs).`,
+          undefined,
+          partial()
+        )));
+      }, timeoutMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      worker.on('message', (message: WorkerMessage) => {
+        if (message.type === 'log') {
+          logs.push(message.line);
+        } else if (message.type === 'test') {
+          tests[message.index] = message.result;
+        } else if (message.type === 'done') {
+          const output = message.output;
+          settle(() => {
+            if (output.error) {
+              reject(new ScriptExecutionError(output.error.message, output.error.line, partial(output)));
+            } else {
+              resolve(partial(output));
+            }
+          });
+        }
+      });
+      worker.on('error', error => {
+        settle(() => reject(new ScriptExecutionError(error?.message ?? String(error), undefined, partial())));
+      });
+      worker.on('exit', code => {
+        // Exit code 0 without a result: the script is awaiting something that can
+        // never happen, and there is nothing left that could wake it up.
+        const message = code === 0
+          ? 'The script never finished: it is waiting (await) for a promise that is never resolved.'
+          : `The script stopped unexpectedly (exit code ${code}).`;
+        settle(() => reject(new ScriptExecutionError(message, undefined, partial())));
+      });
     });
-  }
-
-  private int(min: number, max: number): number {
-    const lower = Math.ceil(min);
-    const upper = Math.floor(max);
-    return Math.floor(Math.random() * (upper - lower + 1)) + lower;
-  }
-
-  private string(length: number): string {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    let result = '';
-    for (let i = 0; i < length; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return result;
   }
 }

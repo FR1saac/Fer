@@ -1,0 +1,8 @@
+{
+  "id": "dev",
+  "name": "Development",
+  "values": {
+    "baseUrl": "https://httpbin.org",
+    "apiKey": "replace-me"
+  }
+}

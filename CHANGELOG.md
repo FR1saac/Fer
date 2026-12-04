@@ -1,0 +1,204 @@
+# Changelog
+
+## 0.3.5
+
+### Fixed
+
+- In VS Code the text of the URL field was cut off at the bottom (the field was drawn about
+  half as tall as it should be). Found with the new real-VS-Code check, which now also
+  verifies that no editor cuts off its text.
+
+## 0.3.4
+
+### Fixed
+
+- Scrollbars inside the panel were still black with a dark VS Code theme. VS Code sets the
+  scrollbar colours in a way that overrode the earlier fix; they now use Fer's light colours.
+
+### Added
+
+- `npm run test:vscode`: starts a separate, real VS Code with Fer loaded and checks the panel
+  in it (loading, undo/redo, copy/paste, Tab, saving, the enlarged editor, text size, and
+  that VS Code itself does not zoom).
+
+## 0.3.3
+
+### Added
+
+- **`-` and `+` buttons** next to Close in the enlarged editor, with the current text size
+  as a percentage between them (click it to go back to 100%). They do the same as
+  `Ctrl` + `-` and `Ctrl` + `+`, and switch off at the smallest and largest size.
+
+## 0.3.2
+
+### Added
+
+- **Text size in the enlarged editor.** `Ctrl` + `+`, `Ctrl` + `-` and `Ctrl` + mouse wheel
+  make the text bigger or smaller, `Ctrl+0` goes back to normal. Only the text of the large
+  editor changes (nothing else is zoomed), the current size is shown as a percentage that can
+  be clicked to reset, and the size goes back to normal when the large editor is closed.
+  It also works for the enlarged response and script output.
+
+## 0.3.1
+
+### Added
+
+- **Duplicate Folder** in the right-click menu of a folder. The copy (`name-copy`,
+  `name-copy-2`, ...) contains every request and sub-folder, keeps their order and appears
+  right after the original. Unsaved edits in an open request are saved first, so the copy
+  has them.
+
+### Changed
+
+- A duplicated request now appears right after the original when the folder has a custom order.
+
+## 0.3.0
+
+Scripts were rebuilt around a `fer` object with the same shape as Postman's `pm`.
+
+### Added
+
+- **`fer.test` and `fer.expect`** (Chai), with the results listed in a new **Tests** section
+  next to the response. A failed test marks the request red in the tree.
+- **`fer.response`** (`code`, `status`, `headers`, `json()`, `text()`, `responseTime`, ...) with
+  the response assertions: `fer.response.to.have.status(200)`, `.to.be.ok`,
+  `.to.have.header(...)`, `.to.have.jsonBody(path, value)`, `.to.have.jsonSchema(schema)`, ...
+- **`fer.request`** to read and change the method, URL, query parameters, headers and body.
+- **`fer.sendRequest`**: send other requests from a script, with a callback or `await`,
+  in loops or in parallel. Bodies can be raw, urlencoded, form-data or GraphQL.
+- **Variable scopes** like Postman: `fer.environment`, `fer.collectionVariables`
+  (`.request/_variables.json`), `fer.globals` (`.environments/_globals.json`) and
+  `fer.variables` (the narrowest scope wins; `set` lasts for one send). A **More** button
+  opens the collection and global variable files.
+- **Dynamic variables**: `{{$guid}}`, `{{$timestamp}}`, `{{$randomEmail}}` and over a
+  hundred more, usable in requests and in `replaceIn`.
+- **Cookies** are remembered between requests and sent back like a browser does
+  (`fer.cookies`, `fer.cookies.jar()`, setting `fer.rememberCookies`, More -> Clear cookies).
+- **Full JavaScript in scripts**: `async`/`await` at the top level, promises, `setTimeout`,
+  `setInterval`. Fer waits for everything a script started.
+- **Libraries** through `require`: lodash, moment, crypto-js, chai, ajv, tv4, uuid, xml2js,
+  cheerio, csv-parse, plus `xml2Json`, `atob`, `btoa`.
+- `fer.execution.skipRequest()`, `fer.info`, and `pm` as another name for `fer`, so scripts
+  copied from Postman run unchanged. The old `postman.*` and `tests[...]` styles work too.
+- The script editor suggests the members of `fer` (also nested, such as
+  `fer.response.to.have.`), and a **Snippets** list inserts ready-made scripts.
+- 39 more unit tests and 19 more browser tests for all of the above.
+
+### Changed
+
+- Every script runs in **its own thread**. A loop that never ends, also inside a timer or a
+  callback, is stopped after the time limit and reported with what the script logged so far;
+  it can no longer freeze VS Code. Cancel also stops a running script.
+- The default script time limit is 10 seconds (it now covers the requests a script sends).
+- Script errors include the kind of error, for example
+  `After script error (line 3): TypeError: Cannot read properties of undefined`.
+- Request and environment names can no longer start with `_`; such files are Fer's own.
+
+### Not available
+
+- A collection runner (`fer.execution.setNextRequest`, `fer.iterationData`),
+  `fer.visualizer`, `fer.vault` and `fer.require`. They exist and say so instead of failing
+  in a confusing way.
+
+## 0.2.0
+
+The text fields were rebuilt. The URL, headers, body and scripts used to be plain text
+boxes with a coloured copy painted on top; they are now real code editors.
+
+### Added
+
+- Colours for JavaScript in the scripts (keywords, text, numbers, comments) with the script
+  API names highlighted, for URL query parameters, and for JSON in the headers.
+- Suggestions while typing: environment variables after `{{` (with their values), the
+  members of `env`, `request`, `response`, `assert`, `random` and `console`, and common
+  header names and values. `Ctrl+Space` opens the list on demand.
+- Live JSON checking for headers and body with plain-language messages and the line
+  number; the faulty line is highlighted.
+- A table view for headers (name / value rows) next to the JSON view.
+- Brackets and quotes are paired; `Enter` keeps the indentation.
+- Line numbers and folding in every editor; the response body is a read-only viewer with
+  colours and folding.
+- New shortcuts: `Shift+Alt+F` (beautify), `Ctrl+/` (comment), `Alt+Up/Down` (move line),
+  `Shift+Alt+Down` (duplicate line), `Ctrl+Shift+K` (delete line), `Ctrl+D` (next
+  occurrence), `Ctrl+F` (find in the panel).
+- `Enter` in the URL sends the request; `Enter` in the Name saves.
+- The enlarged editor has the same features, a Beautify button and JSON checking, and
+  returns the focus to where you were.
+- Script errors include the line number.
+- Placeholder text explains what each empty field is for.
+- A browser test suite (`npm run test:e2e`, 111 tests) that types into every field.
+
+### Fixed
+
+- `Tab` in the headers and script fields was inserted outside the undo history, so
+  `Ctrl+Z` after a Tab did not behave. Tab now indents (also whole selections,
+  `Shift+Tab` unindents) and is undone like any other edit.
+- Undo and redo work the same way in every field, separately per field, and survive saving.
+- Beautifying the headers, and applying text from the enlarged editor to the headers or
+  scripts, wiped the undo history of that field; each is now a single undo step.
+- Opening and closing the enlarged editor without changing anything no longer moves the
+  cursor or touches the field.
+- A body such as `{name: "Ada"}` (forgotten quotes) was sent as a GraphQL query.
+- Pasting several lines into the URL created an invalid URL; it becomes one line.
+
+## 0.1.0
+
+### Added
+
+- **Cancel**: the Send button turns into Cancel while a request is in flight.
+- **Response headers**, HTTP status text, human readable time/size and a **Copy** button for the body.
+- **Method badges** and a last-result dot (green / amber / red) in the request tree.
+- **+ Request / + Folder** buttons, an empty state for new workspaces, and **Edit / New** environment buttons.
+- **Open JSON File** in the request context menu.
+- `Ctrl+Enter` sends the request.
+- Undefined `{{variables}}` are underlined in red, explained on hover and reported in the script output.
+- Script API: `response.json()`, `response.statusText`, `assert.notEqual`, `assert.contains`.
+- Settings `fer.openOnStartup` and `fer.scriptTimeoutMs`.
+- Requests can be sent when no environment exists.
+- Default `User-Agent`, `Accept` and `Content-Length` headers; gzip / deflate / brotli responses are decoded; response charset is respected.
+- Request, folder and environment names may contain non-English letters.
+- Unit tests, ESLint, a CI workflow and a sample workspace.
+
+### Fixed
+
+- Changes a pre script made to `request` were written back into the saved request (and could wipe its headers).
+- Clearing the URL, body or a script and saving restored the old value instead of saving it empty.
+- Send did nothing and stayed on "Sending..." for a minute when the workspace had no environment.
+- A response that arrived after switching to another request was shown on (and cached for) the wrong request.
+- Saving re-created the whole editor, losing the cursor position, focus and scroll position.
+- Notifications disappeared immediately because the next refresh cleared them.
+- Renaming or moving a request or folder lost its custom position; folder renames lost the order of everything inside.
+- A value set by a script kept overriding the environment file even after the file was edited by hand.
+- `{{ name }}` (with spaces) was highlighted in the editor but resolved to an empty value when sending.
+- One environment file with invalid JSON left the panel stuck on "Loading...".
+- Every keystroke in an open request JSON file re-read the entire request tree from disk.
+- Closing the panel left its listeners running, which then failed on the disposed panel.
+- "Fer: Open" could open any number of panels; there is one panel now.
+- Hidden panels lost unsaved edits and responses (the panel now keeps its state while in the background).
+- A 301/302/303 redirect replayed the POST body instead of switching to GET; credentials are no longer forwarded to another host on redirect.
+- Requests with a body were sent chunked, which some servers reject.
+- A JSON body with a syntax error was silently wrapped as a GraphQL query.
+- Case-only renames ("users" -> "Users") were refused with "already exists" on Windows and macOS.
+- Request paths coming from the panel are validated so nothing outside `.request` can be touched.
+- Clicking a request no longer rewrites the previous request's file when nothing changed.
+- A body starting with an empty line lost that line when the editor was re-opened.
+- JSON syntax colours in the body editor were overridden by CodeMirror's defaults.
+- The source of `media/main.js` contained raw NUL / BOM bytes, which made git treat it as a binary file.
+
+### Changed
+
+- Deleting a request or folder moves it to the trash.
+- Duplicates are named `name-copy`, `name-copy-2`, ... instead of `name-copy-<timestamp>`.
+- A failed after-script assertion marks the request as failed in the tree.
+- The panel has a Content Security Policy.
+- The extension is disabled in untrusted workspaces (it executes scripts from request files).
+- Replaced the deprecated `vscode` npm package; `node_modules`, `out/` and `.vsix` files are no longer committed.
+
+## 0.0.2
+
+- Body editor based on CodeMirror with JSON folding.
+- Proxy support and configurable request timeout.
+
+## 0.0.1
+
+- Initial version.

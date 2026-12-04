@@ -1,0 +1,17 @@
+{
+  "name": "create-user",
+  "request": {
+    "method": "POST",
+    "url": "{{baseUrl}}/post",
+    "headers": {
+      "Content-Type": "application/json",
+      "x-api-key": "{{apiKey}}"
+    },
+    "body": "{\n  \"id\": \"{{userId}}\",\n  \"name\": \"{{$randomFullName}}\",\n  \"email\": \"{{$randomEmail}}\",\n  \"roles\": [\n    \"admin\",\n    \"dev\"\n  ]\n}"
+  },
+  "scripts": {
+    "pre": "// Runs before the request is sent.\nfer.environment.set('userId', fer.variables.replaceIn('{{$guid}}'));",
+    "after": "const sent = fer.response.json().json;\n\nfer.test('Status code is 200', () => {\n  fer.response.to.have.status(200);\n});\n\nfer.test('The server received the generated id', () => {\n  fer.expect(sent.id).to.equal(fer.environment.get('userId'));\n});\n\nfer.test('Every role is a text', () => {\n  for (const role of sent.roles) {\n    fer.expect(role).to.be.a('string');\n  }\n});"
+  },
+  "ignoreSsl": false
+}

@@ -1,70 +1,164 @@
-import { EnvironmentFile } from '../types';
+import { EnvironmentFile, VariableInfo } from '../types';
+import { replaceVariables, ReplaceResult, stringifyVariable } from './variables';
 
+export { extractVariableNames } from './variables';
+
+export type ResolvedText = ReplaceResult;
+export type PersistentScope = 'environment' | 'globals' | 'collection';
+
+/**
+ * Holds every variable scope and resolves `{{variable}}` placeholders.
+ *
+ * Like in Postman, the narrowest scope wins:
+ *   local (one send)  >  environment  >  collection  >  globals
+ *
+ * - environment: the active file in `.environments/`
+ * - collection:  `.request/_variables.json`, shared by all requests
+ * - globals:     `.environments/_globals.json`, shared by all environments
+ *
+ * When no environment exists, "environment" values set by scripts live in
+ * memory for the session.
+ */
 export class EnvironmentService {
   private environments: EnvironmentFile[] = [];
   private runtimeValues: Record<string, string> = {};
+  private globalValues: Record<string, string> = {};
+  private collectionValues: Record<string, string> = {};
   private activeEnvironmentId: string | undefined;
 
   public setEnvironments(environments: EnvironmentFile[]) {
     this.environments = environments;
     if (this.activeEnvironmentId && !this.getEnvironment(this.activeEnvironmentId)) {
-      this.activeEnvironmentId = environments[0]?.id;
-      this.runtimeValues = {};
+      this.activeEnvironmentId = undefined;
     }
   }
 
+  public setGlobals(values: Record<string, string>) {
+    this.globalValues = { ...values };
+  }
+
+  public setCollectionVariables(values: Record<string, string>) {
+    this.collectionValues = { ...values };
+  }
+
   public setActiveEnvironment(id: string | undefined) {
+    if (id !== this.activeEnvironmentId) {
+      this.runtimeValues = {};
+    }
     this.activeEnvironmentId = id;
   }
 
-  public clearRuntimeValues() {
-    this.runtimeValues = {};
+  public getActiveEnvironmentId(): string | undefined {
+    return this.activeEnvironmentId;
   }
 
   public getEnvironment(id: string): EnvironmentFile | undefined {
     return this.environments.find(env => env.id === id);
   }
 
-  public getRuntimeValue(key: string): string | undefined {
-    return this.runtimeValues[key];
+  public getActiveEnvironment(): EnvironmentFile | undefined {
+    return this.activeEnvironmentId ? this.getEnvironment(this.activeEnvironmentId) : undefined;
   }
 
-  public setRuntimeValue(key: string, value: string) {
-    this.runtimeValues[key] = value;
+  /** The current values of a scope (a copy). */
+  public getScopeValues(scope: PersistentScope): Record<string, string> {
+    switch (scope) {
+      case 'globals':
+        return { ...this.globalValues };
+      case 'collection':
+        return { ...this.collectionValues };
+      default:
+        return { ...(this.getActiveEnvironment()?.values ?? this.runtimeValues) };
+    }
   }
 
-  public deleteRuntimeValue(key: string) {
-    delete this.runtimeValues[key];
+  /**
+   * Replaces all values of a scope (after a script changed them).
+   * Returns true when something actually changed and should be saved.
+   */
+  public replaceScopeValues(scope: PersistentScope, values: Record<string, unknown>): boolean {
+    const next = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, stringifyVariable(value)]));
+    const current = this.getScopeValues(scope);
+    const changed = JSON.stringify(sortKeys(current)) !== JSON.stringify(sortKeys(next));
+    if (!changed) {
+      return false;
+    }
+
+    if (scope === 'globals') {
+      this.globalValues = next;
+      return true;
+    }
+    if (scope === 'collection') {
+      this.collectionValues = next;
+      return true;
+    }
+    const environment = this.getActiveEnvironment();
+    if (environment) {
+      environment.values = next;
+      return true;
+    }
+    // No environment file to save to: keep the values for this session only.
+    this.runtimeValues = next;
+    return false;
   }
 
-  public getAllRuntimeValues(): Record<string, string> {
-    return { ...this.runtimeValues };
-  }
-
-  public resolveVariables(text: string, runtime: Record<string, string> = {}): string {
-    const activeEnvironment = this.activeEnvironmentId ? this.getEnvironment(this.activeEnvironmentId) : this.environments[0];
-    return text.replace(/\{\{([^}]+)\}\}/g, (_, key) => {
-      const runtimeValue = runtime[key] ?? this.runtimeValues[key];
-      if (runtimeValue !== undefined) {
-        return runtimeValue;
+  public getValue(key: string, locals: Record<string, unknown> = {}): string | undefined {
+    if (Object.prototype.hasOwnProperty.call(locals, key)) {
+      return stringifyVariable(locals[key]);
+    }
+    for (const values of [this.getActiveEnvironment()?.values ?? this.runtimeValues, this.collectionValues, this.globalValues]) {
+      if (Object.prototype.hasOwnProperty.call(values, key)) {
+        return String(values[key]);
       }
-      return activeEnvironment?.values[key] ?? '';
-    });
+    }
+    return undefined;
   }
 
-  public listVariables(): Array<{ name: string; value: string; source: 'Environment' | 'Runtime' }> {
-    const runtimeVars = Object.entries(this.runtimeValues).map(([name, value]) => ({ name, value, source: 'Runtime' as const }));
-    const activeEnvironment = this.activeEnvironmentId ? this.getEnvironment(this.activeEnvironmentId) : this.environments[0];
-    const envVars = Object.entries(activeEnvironment?.values ?? {}).map(([name, value]) => ({ name, value, source: 'Environment' as const }));
-
-    const merged: Record<string, { value: string; source: 'Environment' | 'Runtime' }> = {};
-    envVars.forEach(item => {
-      merged[item.name] = item;
-    });
-    runtimeVars.forEach(item => {
-      merged[item.name] = item;
-    });
-
-    return Object.entries(merged).map(([name, data]) => ({ name, value: data.value, source: data.source }));
+  /** Sets a variable in the environment scope. Returns true when the environment file changed. */
+  public setValue(key: string, value: unknown): boolean {
+    return this.replaceScopeValues('environment', { ...this.getScopeValues('environment'), [key]: value });
   }
+
+  /** Deletes a variable from the environment scope. Returns true when the environment file changed. */
+  public deleteValue(key: string): boolean {
+    const values = this.getScopeValues('environment');
+    delete values[key];
+    return this.replaceScopeValues('environment', values);
+  }
+
+  public clearRuntimeValues() {
+    this.runtimeValues = {};
+  }
+
+  /** Fills `{{variables}}` (including dynamic ones such as `{{$guid}}`). */
+  public resolve(text: string, locals: Record<string, unknown> = {}): ResolvedText {
+    return replaceVariables(text, name => this.getValue(name, locals));
+  }
+
+  public resolveVariables(text: string, locals: Record<string, unknown> = {}): string {
+    return this.resolve(text, locals).text;
+  }
+
+  /** Every variable that is visible right now, with the scope its value comes from. */
+  public listVariables(): VariableInfo[] {
+    const merged = new Map<string, VariableInfo>();
+    const add = (values: Record<string, string>, source: VariableInfo['source']) => {
+      for (const [name, value] of Object.entries(values)) {
+        merged.set(name, { name, value: String(value), source });
+      }
+    };
+    add(this.globalValues, 'Globals');
+    add(this.collectionValues, 'Collection');
+    const environment = this.getActiveEnvironment();
+    if (environment) {
+      add(environment.values, 'Environment');
+    } else {
+      add(this.runtimeValues, 'Runtime');
+    }
+    return Array.from(merged.values());
+  }
+}
+
+function sortKeys(values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(values).sort(([left], [right]) => left.localeCompare(right)));
 }

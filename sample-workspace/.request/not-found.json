@@ -1,0 +1,14 @@
+{
+  "name": "not-found",
+  "request": {
+    "method": "GET",
+    "url": "{{baseUrl}}/status/404",
+    "headers": {},
+    "body": ""
+  },
+  "scripts": {
+    "pre": "",
+    "after": "fer.test('This endpoint always answers 404', () => {\n  fer.response.to.be.notFound;\n});"
+  },
+  "ignoreSsl": false
+}

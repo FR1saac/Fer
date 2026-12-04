@@ -1,4 +1,4 @@
-import { EnvironmentFile, RequestFile, RequestTreeNode } from '../types';
+import { EnvironmentFile, REQUEST_ROOT, RequestFile, RequestTreeNode } from '../types';
 
 export interface RequestStudioState {
   requestTree: RequestTreeNode[];
@@ -6,6 +6,7 @@ export interface RequestStudioState {
   activeEnvironmentId?: string;
   activeRequestPath?: string;
   activeRequest?: RequestFile;
+  /** Folder that "New Request" / "New Folder" create into by default. */
   targetFolderPath: string;
 }
 
@@ -13,10 +14,10 @@ export class StateManager {
   private state: RequestStudioState = {
     requestTree: [],
     environments: [],
-    targetFolderPath: '.request'
+    targetFolderPath: REQUEST_ROOT
   };
 
-  public getState(): RequestStudioState {
+  public getState(): Readonly<RequestStudioState> {
     return this.state;
   }
 
@@ -26,24 +27,27 @@ export class StateManager {
 
   public setEnvironments(environments: EnvironmentFile[]) {
     this.state.environments = environments;
-    if (!this.state.activeEnvironmentId && environments.length) {
-      this.state.activeEnvironmentId = environments[0].id;
-    }
   }
 
-  public setActiveEnvironment(id: string) {
+  public setActiveEnvironment(id: string | undefined) {
     this.state.activeEnvironmentId = id;
   }
 
-  public setActiveRequestPath(path: string) {
-    this.state.activeRequestPath = path;
-  }
-
-  public setActiveRequest(request: RequestFile) {
+  public setActiveRequest(relativePath: string, request: RequestFile) {
+    this.state.activeRequestPath = relativePath;
     this.state.activeRequest = request;
   }
 
-  public setTargetFolderPath(path: string) {
-    this.state.targetFolderPath = path;
+  public setActiveRequestPath(relativePath: string) {
+    this.state.activeRequestPath = relativePath;
+  }
+
+  public clearActiveRequest() {
+    this.state.activeRequestPath = undefined;
+    this.state.activeRequest = undefined;
+  }
+
+  public setTargetFolderPath(relativePath: string) {
+    this.state.targetFolderPath = relativePath || REQUEST_ROOT;
   }
 }

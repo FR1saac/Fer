@@ -470,58 +470,6 @@ body {
   color: var(--fer-text);
 }
 
-.var-highlight-wrapper {
-  position: relative;
-}
-
-.var-highlight-mirror {
-  position: absolute;
-  inset: 0;
-  box-sizing: border-box;
-  padding: 8px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  pointer-events: none;
-  color: var(--fer-text);
-  white-space: pre-wrap;
-  overflow: hidden;
-  overflow-wrap: break-word;
-  word-break: normal;
-  tab-size: 2;
-  font-family: Tahoma, Verdana, sans-serif;
-  font-size: 13px;
-}
-
-.var-highlight-single-line .var-highlight-mirror {
-  white-space: pre;
-}
-
-.var-highlight-source {
-  position: relative;
-  z-index: 1;
-  background: transparent !important;
-  color: transparent !important;
-  caret-color: var(--fer-text);
-}
-
-.code-editor.var-highlight-source {
-  font-family: 'Courier New', Courier, monospace;
-  font-size: 13px;
-  line-height: 1.6;
-  padding: 14px 16px;
-}
-
-.request-field input.var-highlight-source {
-  padding: 8px;
-}
-
-.request-code-field .var-highlight-mirror {
-  padding: 14px 16px 38px;
-  font-family: 'Courier New', Courier, monospace;
-  font-size: 13px;
-  line-height: 1.6;
-}
-
 .env-var-token {
   color: #ff9f1c;
   text-shadow: none;
@@ -628,131 +576,6 @@ body {
 
 .script-editor {
   min-height: 320px;
-}
-
-/* ---- CodeMirror: the Body editor (JSON folding, like Postman) ---- */
-.request-code-field .CodeMirror {
-  height: auto;
-  min-height: 240px;
-  border: 1px solid var(--fer-border-soft);
-  border-radius: 10px;
-  /* transparent so it shows the same panel colour as the other code fields */
-  background: transparent;
-  color: var(--fer-text);
-  font-family: 'Courier New', Courier, monospace;
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.request-code-field .CodeMirror-scrollbar-filler,
-.request-code-field .CodeMirror-gutter-filler {
-  background: transparent;
-}
-
-.request-code-field .CodeMirror-scroll {
-  min-height: 240px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.request-code-field .CodeMirror-lines {
-  padding: 12px 0 36px;
-}
-
-.CodeMirror ::-webkit-scrollbar {
-  display: none;
-}
-
-.CodeMirror-focused {
-  outline: 1px solid #6d859d;
-}
-
-/* the fullscreen Body editor fills its panel */
-.text-workbench-tab .CodeMirror {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
-  border: 0;
-  border-radius: 0;
-  background: #f9f5ea;
-}
-
-.text-workbench-tab .CodeMirror-lines {
-  padding: 14px 0;
-}
-
-.CodeMirror-gutters {
-  background: transparent;
-  border-right: 0;
-}
-
-.CodeMirror-foldgutter {
-  width: 16px;
-}
-
-.CodeMirror-foldgutter-open,
-.CodeMirror-foldgutter-folded {
-  cursor: pointer;
-}
-
-.CodeMirror-foldgutter-open:after,
-.CodeMirror-foldgutter-folded:after {
-  color: var(--fer-muted);
-  font-size: 11px;
-  padding: 0 2px;
-}
-
-.CodeMirror-foldgutter-open:hover:after,
-.CodeMirror-foldgutter-folded:hover:after {
-  color: var(--fer-text);
-}
-
-.CodeMirror-foldmarker {
-  color: var(--fer-muted);
-  background: #ece4d0;
-  border: 1px solid var(--fer-border-soft);
-  border-radius: 4px;
-  padding: 0 4px;
-  margin: 0 1px;
-  font-family: 'Courier New', Courier, monospace;
-  text-shadow: none;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.CodeMirror-selected {
-  background: #d6e0ea;
-}
-
-.CodeMirror-focused .CodeMirror-selected {
-  background: #cddcec;
-}
-
-.CodeMirror-cursor {
-  border-left: 1px solid var(--fer-text);
-}
-
-.CodeMirror-matchingbracket {
-  color: inherit !important;
-  font-weight: 700;
-  background: #e4dcc4;
-}
-
-.cm-string {
-  color: #7a5b23;
-}
-
-.cm-property {
-  color: #35597a;
-}
-
-.cm-number,
-.cm-atom {
-  color: #8a5a2b;
-}
-
-.cm-fer-var {
-  color: #ff9f1c;
 }
 
 .save-button {
@@ -992,13 +815,6 @@ body {
   background: #f6f0e2;
 }
 
-/* the Body editor keeps a fold gutter on the left, so its expand button moves right */
-#openBodyFullscreen {
-  left: auto;
-  right: 10px;
-  bottom: 10px;
-}
-
 .hidden {
   display: none !important;
 }
@@ -1107,4 +923,785 @@ body {
   to {
     transform: rotate(360deg);
   }
+}
+
+/* ---- Page frame: the toolbar keeps its height, the three columns fill the rest ---- */
+body {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.toolbar {
+  flex: 0 0 auto;
+}
+
+.layout {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.sidebar,
+.main,
+.response {
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Narrow panel (e.g. a split editor): move the response below the editor. */
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 220px 1fr;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 45%);
+  }
+
+  .sidebar {
+    grid-row: 1 / span 2;
+  }
+
+  .response {
+    border-left: 0;
+    border-top: 1px solid var(--fer-border);
+  }
+
+  /* the response is full width here, so its metrics fit side by side again */
+  .response-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sidebar-header {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---- Toolbar / sidebar buttons ---- */
+.toolbar-button:disabled,
+.toolbar-select:disabled,
+.sidebar-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sidebar-actions {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.sidebar-button,
+.toolbar-button {
+  white-space: nowrap;
+}
+
+.sidebar-button:hover:not(:disabled) {
+  background: #fbf6ea;
+  border-color: var(--fer-border);
+}
+
+.tree-empty .sidebar-button {
+  margin-top: 4px;
+}
+
+button:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--fer-accent);
+  outline-offset: 1px;
+}
+
+/* ---- Request tree: method badge and last-send status ---- */
+.tree-item {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.tree-body {
+  flex: 1;
+}
+
+.tree-method {
+  flex: 0 0 34px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-align: left;
+  color: var(--fer-muted);
+}
+
+.tree-method-get { color: #4f7a3f; }
+.tree-method-post { color: #96661a; }
+.tree-method-put { color: #3f5f7f; }
+.tree-method-patch { color: #6d5a8c; }
+.tree-method-delete { color: #96413d; }
+.tree-method-invalid { color: #96413d; }
+
+.tree-status-dot {
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(47, 43, 33, 0.25);
+}
+
+.tree-status-dot.tree-status-success { background: #7a9465; }
+.tree-status-dot.tree-status-warning { background: #d2a03c; }
+.tree-status-dot.tree-status-error { background: #b0504b; }
+
+/* ---- Notifications: a toast over the editor, so the layout does not jump ---- */
+.main {
+  position: relative;
+}
+
+.notification-panel {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: min(560px, calc(100% - 36px));
+  box-sizing: border-box;
+  border: 1px solid #7c93ab;
+  border-radius: 10px;
+  box-shadow: 0 8px 20px rgba(45, 37, 24, 0.22);
+  white-space: pre-wrap;
+  cursor: pointer;
+}
+
+.notification-panel.notification-error {
+  border-color: #a77472;
+  background: #f1dbd8;
+  color: #6f2b29;
+}
+
+/* ---- {{variables}} that have no value in the active environment ---- */
+.env-var-token.env-var-missing,
+.cm-s-default .cm-fer-var.cm-fer-var-missing {
+  color: #c0392b;
+  text-decoration: underline wavy rgba(192, 57, 43, 0.6);
+  text-underline-offset: 3px;
+}
+
+/* ---- Send button doubles as Cancel while a request is in flight ---- */
+.send-button-inline.is-loading {
+  background: #ead5d3;
+  border-color: #98625f;
+}
+
+.send-button-inline.is-loading::before {
+  border-color: #98625f;
+  border-top-color: transparent;
+}
+
+/* ---- Response: headers and body states ---- */
+.response-headers-wrap {
+  margin-bottom: 12px;
+  border: 1px solid #b4ac98;
+  border-radius: 10px;
+  background: #f8f3e7;
+  overflow: hidden;
+}
+
+.response-headers-wrap summary {
+  padding: 8px 10px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: #5b5547;
+  cursor: pointer;
+  user-select: none;
+}
+
+.response-headers-wrap[open] summary {
+  border-bottom: 1px solid #b9b19f;
+}
+
+.response-headers-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 12px;
+}
+
+.response-headers-table th,
+.response-headers-table td {
+  padding: 4px 10px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #e3dccb;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.response-headers-table tr:last-child th,
+.response-headers-table tr:last-child td {
+  border-bottom: 0;
+}
+
+.response-headers-table th {
+  width: 38%;
+  font-weight: 700;
+  color: #35597a;
+}
+
+.response-body-empty,
+.response-body-note {
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--fer-muted);
+}
+
+.response-body-empty {
+  padding-bottom: 38px;
+}
+
+.response-body-note {
+  border-top: 1px solid #b9b19f;
+}
+
+/* ---- Script output: colour assertion results ---- */
+.script-line-ok { color: #4f7a3f; }
+.script-line-error { color: #a33b36; }
+.script-line-warn { color: #96661a; }
+
+/* ==========================================================================
+   Code editors (CodeMirror): URL, headers, body, scripts, enlarged editor,
+   response viewer. See media/editors.js.
+   ========================================================================== */
+.code-field {
+  position: relative;
+}
+
+.code-field .CodeMirror,
+.response-body-viewer .CodeMirror {
+  height: auto;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 10px;
+  background: var(--fer-code-bg);
+  color: var(--fer-text);
+  font-family: Consolas, 'Courier New', Courier, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.code-field .CodeMirror-scroll {
+  min-height: 150px;
+  max-height: 70vh;
+}
+
+.code-field .fer-editor-headers .CodeMirror-scroll {
+  min-height: 110px;
+}
+
+.code-field .fer-editor-body .CodeMirror-scroll {
+  min-height: 190px;
+}
+
+.code-field .CodeMirror-lines,
+.request-code-field .code-field .CodeMirror-lines {
+  padding: 10px 0 34px;
+}
+
+.CodeMirror-focused,
+.code-field .CodeMirror-focused {
+  outline: 0;
+  border-color: var(--fer-accent);
+  box-shadow: 0 0 0 1px var(--fer-accent);
+}
+
+/* every expand button sits bottom-right, clear of the line numbers */
+.code-field .inline-expand-button,
+#openBodyFullscreen {
+  left: auto;
+  right: 10px;
+  bottom: 10px;
+}
+
+/* --- single line editor: the URL --- */
+.code-field .fer-editor-single-line {
+  border-radius: 10px;
+}
+
+.code-field .fer-editor-single-line .CodeMirror-scroll {
+  min-height: 0;
+  max-height: none;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none;
+}
+
+.code-field .fer-editor-single-line .CodeMirror-lines {
+  padding: 6px 0;
+}
+
+.code-field .fer-editor-single-line .CodeMirror-line {
+  padding: 0 10px;
+}
+
+.code-field .fer-editor-single-line .CodeMirror-placeholder {
+  padding: 0 10px;
+}
+
+/* --- gutters --- */
+.CodeMirror-gutters {
+  background: transparent;
+  border-right: 0;
+}
+
+.CodeMirror-linenumber {
+  color: #a39b86;
+  font-size: 11px;
+  padding: 0 6px 0 8px;
+}
+
+.CodeMirror-activeline-background {
+  background: transparent;
+}
+
+.CodeMirror-focused .CodeMirror-activeline-background {
+  background: rgba(63, 95, 127, 0.07);
+}
+
+.CodeMirror pre.CodeMirror-placeholder,
+.CodeMirror .CodeMirror-placeholder {
+  color: #a39b86;
+}
+
+.CodeMirror-cursor {
+  border-left: 1.5px solid var(--fer-text);
+}
+
+.CodeMirror-selected {
+  background: #d6e0ea;
+}
+
+.CodeMirror-focused .CodeMirror-selected {
+  background: #c3d5e8;
+}
+
+.cm-s-default .CodeMirror-matchingbracket {
+  color: inherit !important;
+  font-weight: 700;
+  background: #e4dcc4;
+  border-radius: 2px;
+}
+
+.cm-s-default .CodeMirror-nonmatchingbracket {
+  color: #a33b36 !important;
+}
+
+/* --- colours --- */
+.cm-s-default .cm-keyword { color: #7a3e8f; font-weight: 600; }
+.cm-s-default .cm-def { color: #2f5f8a; }
+.cm-s-default .cm-variable { color: var(--fer-text); }
+.cm-s-default .cm-variable-2 { color: #2f5f8a; }
+.cm-s-default .cm-property { color: #35597a; }
+.cm-s-default .cm-string,
+.cm-s-default .cm-string-2 { color: #7a5b23; }
+.cm-s-default .cm-string.cm-property { color: #35597a; }
+.cm-s-default .cm-number { color: #a1501f; }
+.cm-s-default .cm-atom { color: #a1501f; font-weight: 600; }
+.cm-s-default .cm-operator { color: #5a5448; }
+.cm-s-default .cm-comment { color: #8c8571; font-style: italic; }
+.cm-s-default .cm-error { color: #b3302a; text-decoration: underline wavy rgba(179, 48, 42, 0.55); text-underline-offset: 3px; }
+
+/* the script API: env, request, response, assert, random, print, console */
+.cm-s-default .cm-fer-api { color: #1f6f66; font-weight: 700; }
+
+/* URL parts */
+.cm-s-default .cm-fer-url-scheme { color: #8c8571; }
+.cm-s-default .cm-fer-url-punctuation { color: #8c8571; }
+.cm-s-default .cm-fer-url-key { color: #35597a; }
+.cm-s-default .cm-fer-url-value { color: #7a5b23; }
+
+/* {{variables}} keep their colour whatever they sit inside */
+.cm-s-default .cm-fer-var { color: #d97706; font-weight: 600; font-style: normal; }
+.cm-s-default .cm-fer-var.cm-fer-var-missing { color: #c0392b; }
+
+/* --- JSON problems --- */
+.fer-json-error-line {
+  background: rgba(179, 48, 42, 0.12);
+}
+
+.field-status {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border: 1px solid #c9a09c;
+  border-radius: 8px;
+  background: #f6e3e0;
+  color: #6f2b29;
+  font-size: 12px;
+}
+
+.field-status-suppressed {
+  display: none !important;
+}
+
+/* --- autocomplete list --- */
+.CodeMirror-hints {
+  z-index: 400;
+  max-height: 16em;
+  padding: 4px;
+  border: 1px solid var(--fer-border);
+  border-radius: 8px;
+  background: #fbf8ef;
+  box-shadow: 0 10px 24px rgba(28, 24, 15, 0.22);
+  font-family: Consolas, 'Courier New', Courier, monospace;
+  font-size: 12px;
+}
+
+.CodeMirror-hint {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  max-width: 46em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  color: var(--fer-text);
+}
+
+li.CodeMirror-hint-active {
+  background: #cfdcea;
+  color: var(--fer-text);
+}
+
+.fer-hint-detail {
+  color: #8c8571;
+  font-family: Tahoma, Verdana, sans-serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- field headers --- */
+.field-label-with-action label {
+  font-size: 12px;
+  color: #575143;
+}
+
+.field-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 999px;
+  overflow: hidden;
+  background: #efe9db;
+}
+
+.view-toggle-button {
+  min-height: 24px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fer-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.view-toggle-button.active {
+  background: var(--fer-accent-soft);
+  color: var(--fer-text);
+  font-weight: 700;
+}
+
+/* --- headers table --- */
+.header-table {
+  display: grid;
+  gap: 6px;
+}
+
+.header-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 28px;
+  gap: 6px;
+  align-items: center;
+}
+
+.request-field .header-row input {
+  font-family: Consolas, 'Courier New', Courier, monospace;
+  font-size: 13px;
+  padding: 7px 9px;
+}
+
+.request-field .header-row input:focus {
+  outline: 0;
+  border-color: var(--fer-accent);
+  box-shadow: 0 0 0 1px var(--fer-accent);
+}
+
+.header-remove {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 8px;
+  background: #efe9db;
+  color: var(--fer-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.header-remove:hover {
+  background: #ead5d3;
+  border-color: #98625f;
+  color: #6f2b29;
+}
+
+.header-row:last-child .header-remove {
+  visibility: hidden;
+}
+
+.request-field input:focus,
+.request-field select:focus,
+.sidebar-search:focus {
+  outline: 0;
+  border-color: var(--fer-accent);
+  box-shadow: 0 0 0 1px var(--fer-accent);
+}
+
+/* --- enlarged editor --- */
+.text-workbench-tab .CodeMirror {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: #f9f5ea;
+  font-family: Consolas, 'Courier New', Courier, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  box-shadow: none;
+}
+
+.text-workbench-tab .CodeMirror-lines {
+  padding: 12px 0;
+}
+
+.text-workbench-tab .field-status {
+  margin: 0;
+  border-radius: 0;
+  border-width: 0 0 1px;
+}
+
+/* --- response viewer --- */
+.response-body-viewer .CodeMirror {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.response-body-viewer .CodeMirror-scroll {
+  max-height: 52vh;
+}
+
+.response-body-viewer .CodeMirror-lines {
+  padding: 10px 0 38px;
+}
+
+.response-body-viewer .CodeMirror-line {
+  padding: 0 12px;
+}
+
+/* --- folding --- */
+.CodeMirror-foldgutter {
+  width: 14px;
+}
+
+.CodeMirror-foldgutter-open,
+.CodeMirror-foldgutter-folded {
+  cursor: pointer;
+  color: #a39b86;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.CodeMirror-foldgutter-open:hover,
+.CodeMirror-foldgutter-folded:hover {
+  color: var(--fer-text);
+}
+
+.CodeMirror-foldmarker {
+  color: var(--fer-muted);
+  background: #ece4d0;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 4px;
+  padding: 0 4px;
+  margin: 0 2px;
+  font-family: inherit;
+  text-shadow: none;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* --- Fer always uses its own light palette, whatever the VS Code theme is.
+       Without this, a dark theme gives the panel black scrollbars. --- */
+:root {
+  color-scheme: light;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c2baa6;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a39b86;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ---- Test results (fer.test) ---- */
+.test-results {
+  margin-top: 18px;
+  border-top: 1px solid var(--fer-border);
+  padding-top: 12px;
+}
+
+.test-results .response-header {
+  margin-bottom: 10px;
+}
+
+.test-summary {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+.test-summary-passed { color: #4f7a3f; }
+.test-summary-failed { color: #a33b36; }
+
+.test-list {
+  display: grid;
+  gap: 6px;
+}
+
+.test-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: baseline;
+  padding: 6px 8px;
+  border: 1px solid var(--fer-border-soft);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: #f8f3e7;
+  font-size: 12px;
+}
+
+.test-mark {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.test-name {
+  word-break: break-word;
+}
+
+.test-error {
+  grid-column: 2;
+  color: #8a2f2b;
+  font-family: Consolas, 'Courier New', Courier, monospace;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.test-pass { border-left-color: #7a9465; }
+.test-pass .test-mark { color: #4f7a3f; }
+.test-fail { border-left-color: #b0504b; background: #f6e3e0; }
+.test-fail .test-mark { color: #a33b36; }
+.test-skip { border-left-color: #b5ad99; color: var(--fer-muted); }
+.test-skip .test-mark { color: var(--fer-muted); }
+
+/* ---- Snippets drop-down above the script editors ---- */
+.snippet-select {
+  min-height: 24px;
+  max-width: 180px;
+  padding: 0 8px;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 999px;
+  background: #efe9db;
+  color: var(--fer-text);
+  font-family: Tahoma, Verdana, sans-serif;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.snippet-select:hover {
+  background: #f6f0e2;
+}
+
+/* ---- Text size in the enlarged editor (Ctrl +, Ctrl -, Ctrl + wheel) ---- */
+.text-workbench-tab .CodeMirror,
+.text-workbench-editor {
+  font-size: var(--workbench-font-size, 13px);
+}
+
+.text-workbench-tab .CodeMirror-linenumber {
+  font-size: calc(var(--workbench-font-size, 13px) * 0.85);
+}
+
+.text-workbench-zoom {
+  min-width: 52px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the - 100% + group next to Close in the enlarged editor */
+.text-size-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.text-size-button {
+  min-width: 30px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* VS Code sets `scrollbar-color` on <html> from its own theme (a dark theme gives
+   a black track). That property wins over the ::-webkit-scrollbar rules above,
+   so it has to be overridden here as well. */
+html {
+  scrollbar-color: #c2baa6 transparent;
+}
+
+/* CodeMirror measures the width of the system scrollbar when an editor is created
+   and pulls its content up by that much, to hide a horizontal scrollbar. The URL
+   editor has no scrollbars at all, so that correction would cut off the bottom of
+   its text (it showed in real VS Code, where scrollbars are 15px wide). */
+.code-field .fer-editor-single-line .CodeMirror-sizer {
+  margin-bottom: 0 !important;
 }

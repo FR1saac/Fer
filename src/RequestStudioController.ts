@@ -1,1063 +1,1032 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { FileSystemService } from './services/FileSystemService';
-import { EnvironmentService } from './services/EnvironmentService';
+import { CookieJar } from './services/CookieJar';
+import { EnvironmentService, PersistentScope } from './services/EnvironmentService';
+import { FileSystemService, sanitizeFileName } from './services/FileSystemService';
+import { RequestRunner, RunResult } from './services/RequestRunner';
 import { RequestService } from './services/RequestService';
-import { ScriptEngine, ScriptExecutionError } from './services/ScriptEngine';
+import { ScriptEngine, ScriptNetworkSettings } from './services/ScriptEngine';
 import { StateManager } from './services/StateManager';
-import { WebviewSerializer } from './services/WebviewSerializer';
-import { RequestFile } from './types';
+import { listDynamicVariableNames } from './services/variables';
+import { createWebviewHtml } from './webview/webviewHtml';
+import { ENVIRONMENT_ROOT, REQUEST_ROOT, RequestFile, RequestStatus, RequestTreeNode, ResponsePayload } from './types';
 
 const STORAGE_KEY_ENV = 'fer.requestStudio.activeEnvironmentId';
+const STORAGE_KEY_REQUEST = 'fer.requestStudio.activeRequestPath';
+const DYNAMIC_VARIABLE_NAMES = listDynamicVariableNames();
+const RELOAD_DEBOUNCE_MS = 150;
 
-export class RequestStudioController {
-  private fileSystemService: FileSystemService;
-  private environmentService: EnvironmentService;
-  private requestService: RequestService;
-  private scriptEngine = new ScriptEngine();
-  private stateManager = new StateManager();
-  private requestWatcher: vscode.FileSystemWatcher | undefined;
-  private environmentWatcher: vscode.FileSystemWatcher | undefined;
-  private requestStatuses: Record<string, 'success' | 'warning' | 'error'> = {};
+interface WebviewMessage {
+  command: string;
+  payload?: any;
+}
 
-  constructor(private context: vscode.ExtensionContext, private panel: vscode.WebviewPanel) {
-    const workspaceRoot = vscode.workspace.workspaceFolders?.[0].uri;
-    if (!workspaceRoot) {
-      throw new Error('Workspace root not found');
-    }
+/**
+ * Owns one Fer panel: it answers the webview's messages, keeps the panel in
+ * sync with the files on disk and runs requests.
+ */
+export class RequestStudioController implements vscode.Disposable {
+  private readonly fileSystemService: FileSystemService;
+  private readonly environmentService = new EnvironmentService();
+  private readonly requestService = new RequestService();
+  private readonly scriptEngine = new ScriptEngine();
+  private readonly requestRunner: RequestRunner;
+  private readonly stateManager = new StateManager();
+  private readonly disposables: vscode.Disposable[] = [];
+  private readonly requestStatuses = new Map<string, RequestStatus>();
+  /** Cookies servers set during this session; sent back like a browser would. */
+  private readonly cookieJar = new CookieJar();
+  private rememberCookies = true;
+  /** Proxy, timeout and user agent, also used by requests that scripts send. */
+  private scriptNetwork: ScriptNetworkSettings = {};
 
-    this.fileSystemService = new FileSystemService(workspaceRoot);
-    this.environmentService = new EnvironmentService();
-    this.requestService = new RequestService(this.environmentService);
-    this.applyNetworkSettings();
+  private disposed = false;
+  /** File operations run one at a time so they can never interleave. */
+  private queue: Promise<unknown> = Promise.resolve();
+  private reloadTimer: NodeJS.Timeout | undefined;
+  private activeSend: AbortController | undefined;
+  private lastEnvironmentErrors = '';
+  private initialRequestRestored = false;
+  private rememberedRequestPath: string | undefined;
 
-    vscode.workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration('http') || event.affectsConfiguration('fer')) {
-        this.applyNetworkSettings();
-      }
-    }, null, this.context.subscriptions);
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly panel: vscode.WebviewPanel,
+    private readonly workspaceFolder: vscode.WorkspaceFolder
+  ) {
+    const workspaceRoot = workspaceFolder.uri.fsPath;
+    this.fileSystemService = new FileSystemService(workspaceRoot, async absolutePath => {
+      await vscode.workspace.fs.delete(vscode.Uri.file(absolutePath), { recursive: true, useTrash: true });
+    });
+    this.requestRunner = new RequestRunner(this.environmentService, this.scriptEngine, this.requestService);
+    this.requestService.setUserAgent(`Fer/${context.extension.packageJSON.version ?? '0.0.0'}`);
+    this.applySettings();
 
     const storedEnvironment = this.context.workspaceState.get<string | undefined>(STORAGE_KEY_ENV);
     if (storedEnvironment) {
       this.stateManager.setActiveEnvironment(storedEnvironment);
     }
 
-    this.panel.webview.html = WebviewSerializer.createHtml(this.panel.webview, vscode.Uri.file(context.extensionPath));
-    this.panel.onDidDispose(() => this.dispose(), null, this.context.subscriptions);
-    this.setupListeners();
-    this.loadInitialData();
-    this.setupFileWatchers(workspaceRoot);
+    this.disposables.push(
+      vscode.workspace.onDidChangeConfiguration(event => {
+        if (event.affectsConfiguration('http') || event.affectsConfiguration('fer')) {
+          this.applySettings();
+        }
+      }),
+      this.panel.webview.onDidReceiveMessage((message: WebviewMessage) => {
+        void this.handleMessage(message);
+      })
+    );
+    this.setupFileWatchers();
+
+    this.panel.webview.html = createWebviewHtml(this.panel.webview, context.extensionUri);
   }
 
-  private dispose() {
-    this.requestWatcher?.dispose();
-    this.environmentWatcher?.dispose();
+  public dispose() {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    this.activeSend?.abort();
+    if (this.reloadTimer) {
+      clearTimeout(this.reloadTimer);
+    }
+    this.disposables.forEach(disposable => disposable.dispose());
+    this.disposables.length = 0;
   }
 
-  private applyNetworkSettings() {
-    const httpConfig = vscode.workspace.getConfiguration('http');
-    const proxy = httpConfig.get<string>('proxy');
-    this.requestService.setProxyOverride(proxy && proxy.trim() ? proxy.trim() : undefined);
+  // ------------------------------------------------------------ plumbing --
 
-    const timeoutMs = vscode.workspace.getConfiguration('fer').get<number>('requestTimeoutMs');
-    this.requestService.setTimeoutMs(timeoutMs);
+  private applySettings() {
+    const proxy = vscode.workspace.getConfiguration('http').get<string>('proxy');
+    this.requestService.setProxyOverride(proxy);
+
+    const ferConfig = vscode.workspace.getConfiguration('fer');
+    const requestTimeoutMs = ferConfig.get<number>('requestTimeoutMs');
+    this.requestService.setTimeoutMs(requestTimeoutMs);
+    this.scriptEngine.setTimeoutMs(ferConfig.get<number>('scriptTimeoutMs'));
+    this.rememberCookies = ferConfig.get<boolean>('rememberCookies', true);
+    if (!this.rememberCookies) {
+      this.cookieJar.clear();
+    }
+    this.scriptNetwork = {
+      proxy: proxy && proxy.trim() ? proxy.trim() : undefined,
+      timeoutMs: requestTimeoutMs,
+      userAgent: `Fer/${this.context.extension.packageJSON.version ?? '0.0.0'}`
+    };
   }
 
-  private setupListeners() {
-    this.panel.webview.onDidReceiveMessage(async message => {
-      switch (message.command) {
-        case 'ready':
-          this.refreshState();
-          break;
-        case 'openRequest':
-          await this.openRequest(message.payload);
-          break;
-        case 'openRequestWithAutosave':
-          await this.openRequestWithAutosave(message.payload);
-          break;
-        case 'createRequest':
-          await this.createRequest();
-          break;
-        case 'createRequestInFolder':
-          await this.createRequest(message.payload);
-          break;
-        case 'createFolder':
-          await this.createFolder();
-          break;
-        case 'createFolderInFolder':
-          await this.createFolder(message.payload);
-          break;
-        case 'deleteFolder':
-          await this.deleteFolder(message.payload);
-          break;
-        case 'duplicateRequest':
-          await this.duplicateRequest();
-          break;
-        case 'duplicateRequestAtPath':
-          await this.duplicateRequestAtPath(message.payload);
-          break;
-        case 'renameRequest':
-          await this.renameRequest();
-          break;
-        case 'renameRequestAtPath':
-          await this.renameRequestAtPath(message.payload);
-          break;
-        case 'renameFolderAtPath':
-          await this.renameFolderAtPath(message.payload);
-          break;
-        case 'openRequestFile':
-          await this.openRequestFile();
-          break;
-        case 'createEnvironment':
-          await this.createEnvironment();
-          break;
-        case 'refreshRequests':
-          await this.loadInitialData();
-          break;
-        case 'deleteRequest':
-          await this.deleteRequest();
-          break;
-        case 'deleteRequestAtPath':
-          await this.deleteRequestAtPath(message.payload);
-          break;
-        case 'sendRequest':
-          await this.sendActiveRequest();
-          break;
-        case 'sendRequestWithAutosave':
-          await this.sendRequestWithAutosave(message.payload);
-          break;
-        case 'moveRequestToFolder':
-          await this.moveRequestToFolder(message.payload);
-          break;
-        case 'moveFolderToFolder':
-          await this.moveFolderToFolder(message.payload);
-          break;
-        case 'reorderItem':
-          await this.reorderItem(message.payload);
-          break;
-        case 'setEnvironment':
-          this.stateManager.setActiveEnvironment(message.payload);
-          this.environmentService.setActiveEnvironment(message.payload);
-          this.environmentService.clearRuntimeValues();
-          this.context.workspaceState.update(STORAGE_KEY_ENV, message.payload);
-          this.refreshState();
-          break;
-        case 'selectFolder':
-          this.stateManager.setTargetFolderPath(message.payload || '.request');
-          this.refreshState();
-          break;
-        case 'saveRequest':
-          await this.saveRequest(message.payload.relativePath, message.payload.requestFile);
-          break;
-      }
-    });
-
-    vscode.workspace.onDidSaveTextDocument(document => {
-      if (this.isManagedWorkspaceFile(document.uri)) {
-        this.loadInitialData();
-      }
-    }, null, this.context.subscriptions);
-
-    vscode.workspace.onDidChangeTextDocument(event => {
-      if (this.isManagedWorkspaceFile(event.document.uri)) {
-        this.loadInitialData();
-      }
-    }, null, this.context.subscriptions);
+  private setupFileWatchers() {
+    for (const folder of [REQUEST_ROOT, ENVIRONMENT_ROOT]) {
+      const watcher = vscode.workspace.createFileSystemWatcher(
+        new vscode.RelativePattern(this.workspaceFolder, `${folder}/**`)
+      );
+      watcher.onDidChange(() => this.scheduleReload(), null, this.disposables);
+      watcher.onDidCreate(() => this.scheduleReload(), null, this.disposables);
+      watcher.onDidDelete(() => this.scheduleReload(), null, this.disposables);
+      this.disposables.push(watcher);
+    }
   }
 
-  private isManagedWorkspaceFile(uri: vscode.Uri): boolean {
-    const normalized = uri.fsPath.replace(/\\/g, '/');
-    return normalized.includes('/.request/') || normalized.includes('/.environments/');
+  /** Coalesces bursts of file system events into a single reload. */
+  private scheduleReload() {
+    if (this.disposed) {
+      return;
+    }
+    if (this.reloadTimer) {
+      clearTimeout(this.reloadTimer);
+    }
+    this.reloadTimer = setTimeout(() => {
+      this.reloadTimer = undefined;
+      this.enqueue(() => this.reload()).catch(error => this.notifyError(error));
+    }, RELOAD_DEBOUNCE_MS);
   }
 
-  private setupFileWatchers(root: vscode.Uri) {
-    const workspaceFolder = vscode.workspace.workspaceFolders?.[0];
-    if (!workspaceFolder) {
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(task, task);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private post(message: WebviewMessage) {
+    if (!this.disposed) {
+      void this.panel.webview.postMessage(message);
+    }
+  }
+
+  private notify(message: string) {
+    this.post({ command: 'notification', payload: { message, kind: 'info' } });
+  }
+
+  private notifyError(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    this.post({ command: 'notification', payload: { message, kind: 'error' } });
+  }
+
+  private showValidationErrors(errors: string[]) {
+    this.post({ command: 'validationErrors', payload: errors });
+  }
+
+  private async handleMessage(message: WebviewMessage) {
+    if (!message || typeof message.command !== 'string') {
       return;
     }
 
-    const requestPattern = new vscode.RelativePattern(workspaceFolder, '.request/**');
-    const environmentPattern = new vscode.RelativePattern(workspaceFolder, '.environments/**');
+    try {
+      // Cancelling must not wait behind the request that is still in flight,
+      // and a send must not block the queue while it waits for the network.
+      if (message.command === 'cancelRequest') {
+        this.activeSend?.abort();
+        return;
+      }
+      if (message.command === 'sendRequestWithAutosave') {
+        await this.sendActiveRequest(message.payload);
+        return;
+      }
 
-    this.requestWatcher = vscode.workspace.createFileSystemWatcher(requestPattern);
-    this.environmentWatcher = vscode.workspace.createFileSystemWatcher(environmentPattern);
-
-    [this.requestWatcher, this.environmentWatcher].forEach(watcher => {
-      watcher.onDidChange(() => this.loadInitialData(), this, this.context.subscriptions);
-      watcher.onDidCreate(() => this.loadInitialData(), this, this.context.subscriptions);
-      watcher.onDidDelete(() => this.loadInitialData(), this, this.context.subscriptions);
-      this.context.subscriptions.push(watcher);
-    });
+      await this.enqueue(() => this.dispatch(message));
+    } catch (error) {
+      if (message.command === 'sendRequestWithAutosave') {
+        // Never leave the panel stuck on "Sending...".
+        this.post({ command: 'sendAborted' });
+      }
+      this.notifyError(error);
+    }
   }
 
-  private async loadInitialData() {
-    const [requestTree, environments] = await Promise.all([
+  private async dispatch(message: WebviewMessage): Promise<void> {
+    const payload = message.payload;
+    switch (message.command) {
+      case 'ready':
+      case 'refreshRequests':
+        await this.reload();
+        break;
+      case 'openRequest':
+        await this.openRequest(String(payload ?? ''));
+        break;
+      case 'openRequestWithAutosave':
+        await this.openRequestWithAutosave(payload);
+        break;
+      case 'saveRequest':
+        await this.saveRequest(payload?.relativePath, payload?.requestFile);
+        break;
+      case 'createRequest':
+      case 'createRequestInFolder':
+        await this.createRequest(payload);
+        break;
+      case 'createFolder':
+      case 'createFolderInFolder':
+        await this.createFolder(payload);
+        break;
+      case 'duplicateRequestAtPath':
+        await this.duplicateRequest(String(payload ?? ''));
+        break;
+      case 'duplicateFolderAtPath':
+        await this.duplicateFolder(String(payload ?? ''));
+        break;
+      case 'renameRequestAtPath':
+        await this.renameRequest(String(payload ?? ''));
+        break;
+      case 'deleteRequestAtPath':
+        await this.deleteRequest(String(payload ?? ''));
+        break;
+      case 'renameFolderAtPath':
+        await this.renameFolder(String(payload ?? ''));
+        break;
+      case 'deleteFolder':
+        await this.deleteFolder(String(payload ?? ''));
+        break;
+      case 'moveRequestToFolder':
+        await this.moveItem(payload?.requestPath, 'request', payload?.targetFolderPath);
+        break;
+      case 'moveFolderToFolder':
+        await this.moveItem(payload?.folderPath, 'folder', payload?.targetFolderPath);
+        break;
+      case 'reorderItem':
+        await this.reorderItem(payload);
+        break;
+      case 'setEnvironment':
+        this.setEnvironment(typeof payload === 'string' ? payload : undefined);
+        break;
+      case 'createEnvironment':
+        await this.createEnvironment();
+        break;
+      case 'openEnvironmentFile':
+        await this.openEnvironmentFile();
+        break;
+      case 'openGlobalsFile':
+        await this.openSharedVariablesFile('globals');
+        break;
+      case 'openCollectionVariablesFile':
+        await this.openSharedVariablesFile('collection');
+        break;
+      case 'clearCookies':
+        this.cookieJar.clear();
+        this.notify('Cookies cleared.');
+        break;
+      case 'openRequestFile':
+        await this.openRequestFile(typeof payload === 'string' ? payload : undefined);
+        break;
+      case 'selectFolder':
+        this.stateManager.setTargetFolderPath(this.normalizeRequestFolder(payload));
+        this.refreshState();
+        break;
+    }
+  }
+
+  // --------------------------------------------------------------- state --
+
+  /** Re-reads everything from disk and pushes the result to the webview. */
+  private async reload() {
+    const [requestTree, environmentResult, globals, collectionVariables] = await Promise.all([
       this.fileSystemService.readRequestTree(),
-      this.fileSystemService.readEnvironments()
+      this.fileSystemService.readEnvironments(),
+      this.fileSystemService.readSharedVariables('globals'),
+      this.fileSystemService.readSharedVariables('collection')
     ]);
+    const environments = environmentResult.environments;
 
     this.stateManager.setRequestTree(requestTree);
     this.stateManager.setEnvironments(environments);
     this.environmentService.setEnvironments(environments);
+    this.environmentService.setGlobals(globals.values);
+    this.environmentService.setCollectionVariables(collectionVariables.values);
+
+    // Report broken environment and variable files once, not on every reload.
+    const environmentErrors = [...environmentResult.errors, globals.error, collectionVariables.error].filter(Boolean).join('\n');
+    if (environmentErrors && environmentErrors !== this.lastEnvironmentErrors) {
+      this.notifyError(environmentErrors);
+    }
+    this.lastEnvironmentErrors = environmentErrors;
 
     let activeEnvironmentId = this.stateManager.getState().activeEnvironmentId;
-    const activeExists = !!activeEnvironmentId && environments.some(env => env.id === activeEnvironmentId);
-    if (!activeExists) {
+    if (!activeEnvironmentId || !environments.some(env => env.id === activeEnvironmentId)) {
       activeEnvironmentId = environments[0]?.id;
-      if (activeEnvironmentId) {
-        this.stateManager.setActiveEnvironment(activeEnvironmentId);
-        this.context.workspaceState.update(STORAGE_KEY_ENV, activeEnvironmentId);
-      }
+      this.stateManager.setActiveEnvironment(activeEnvironmentId);
+      void this.context.workspaceState.update(STORAGE_KEY_ENV, activeEnvironmentId);
     }
-
     this.environmentService.setActiveEnvironment(activeEnvironmentId);
 
-    const activeRequestPath = this.stateManager.getState().activeRequestPath;
-    if (activeRequestPath) {
-      try {
-        await this.openRequest(activeRequestPath);
-        return;
-      } catch {
-        // If request no longer exists, continue to refresh state without active request.
+    for (const knownPath of Array.from(this.requestStatuses.keys())) {
+      if (!findNode(requestTree, knownPath)) {
+        this.requestStatuses.delete(knownPath);
       }
-    }
-
-    this.refreshState();
-  }
-
-  private async openRequest(relativePath: string) {
-    const requestFile = await this.fileSystemService.readRequestFile(relativePath);
-    requestFile.relativePath = relativePath;
-    this.stateManager.setActiveRequestPath(relativePath);
-    this.stateManager.setActiveRequest(requestFile);
-    this.stateManager.setTargetFolderPath(relativePath.split('/').slice(0, -1).join('/') || '.request');
-    this.refreshState();
-  }
-
-  private async saveRequest(relativePath: string, requestFile: RequestFile) {
-    const name = requestFile.name?.trim();
-    if (!name) {
-      this.panel.webview.postMessage({ command: 'validationErrors', payload: ['Request name is required.'] });
-      return;
-    }
-
-    const sanitizedName = this.sanitizeRequestName(requestFile.name);
-    const fallbackPath = this.stateManager.getState().activeRequestPath || `.request/${sanitizedName}.json`;
-    const nextRelativePath = this.buildRequestPath(relativePath || fallbackPath, sanitizedName);
-
-    if (nextRelativePath !== relativePath && await this.fileSystemService.requestPathExists(nextRelativePath)) {
-      this.panel.webview.postMessage({ command: 'validationErrors', payload: [`A request named "${sanitizedName}" already exists in this folder.`] });
-      return;
-    }
-
-    requestFile.name = sanitizedName;
-    requestFile.relativePath = nextRelativePath;
-    await this.fileSystemService.writeRequestFile(nextRelativePath, requestFile);
-    if (nextRelativePath !== relativePath) {
-      await this.fileSystemService.deleteRequestFile(relativePath);
-      this.stateManager.setActiveRequestPath(nextRelativePath);
-    }
-    this.stateManager.setActiveRequest(requestFile);
-
-    if (nextRelativePath !== relativePath) {
-      const requestTree = await this.fileSystemService.readRequestTree();
-      this.stateManager.setRequestTree(requestTree);
-    }
-
-    this.refreshState();
-  }
-
-  private async createRequest(requestFolderOverride?: string) {
-    const requestFolder = this.normalizeRequestFolder(requestFolderOverride || this.stateManager.getState().targetFolderPath || '.request');
-    const enteredName = await vscode.window.showInputBox({ prompt: 'Request file name', placeHolder: 'get-users', ignoreFocusOut: true });
-    if (!enteredName || !enteredName.trim()) {
-      return;
-    }
-
-    const baseName = this.sanitizeRequestName(enteredName);
-    const relativePath = `${requestFolder}/${baseName}.json`;
-    if (await this.fileSystemService.requestPathExists(relativePath)) {
-      this.panel.webview.postMessage({ command: 'validationErrors', payload: [`A request named "${baseName}" already exists in this folder.`] });
-      return;
-    }
-
-    const newRequest: RequestFile = {
-      name: baseName,
-      request: {
-        method: 'GET',
-        url: '',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: ''
-      },
-      scripts: {
-        pre: '',
-        after: ''
-      },
-      ignoreSsl: false
-    };
-
-    await this.fileSystemService.createRequestFile(relativePath, newRequest);
-    this.panel.webview.postMessage({ command: 'notification', payload: 'New request created.' });
-    await this.loadInitialData();
-    await this.openRequest(relativePath);
-  }
-
-  private async duplicateRequest() {
-    const activeRequest = this.stateManager.getState().activeRequest;
-    const activeRequestPath = this.stateManager.getState().activeRequestPath;
-    if (!activeRequest || !activeRequestPath) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'Select a request to duplicate.' });
-      return;
-    }
-
-    const directory = activeRequestPath.split('/').slice(0, -1).join('/') || '.request';
-    const sourceName = activeRequestPath.split('/').pop()?.replace(/\.json$/i, '') || 'request';
-    const baseName = `${sourceName}-copy-${Date.now()}`;
-    const relativePath = `${directory}/${baseName}.json`;
-    const duplicateRequest: RequestFile = {
-      ...activeRequest,
-      name: baseName,
-      request: {
-        ...activeRequest.request,
-        headers: typeof activeRequest.request.headers === 'object' && activeRequest.request.headers !== null && !Array.isArray(activeRequest.request.headers)
-          ? { ...activeRequest.request.headers }
-          : (activeRequest.request.headers || '')
-      },
-      scripts: {
-        pre: activeRequest.scripts?.pre ?? '',
-        after: activeRequest.scripts?.after ?? ''
-      }
-    };
-
-    await this.fileSystemService.createRequestFile(relativePath, duplicateRequest);
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Request duplicated.' });
-    await this.loadInitialData();
-    await this.openRequest(relativePath);
-  }
-
-  private async createFolder(parentFolderOverride?: string) {
-    const selectedParent = this.normalizeRequestFolder(parentFolderOverride || this.stateManager.getState().targetFolderPath || '.request');
-
-    const enteredName = await vscode.window.showInputBox({ prompt: 'Folder name', placeHolder: 'auth', ignoreFocusOut: true });
-    if (!enteredName || !enteredName.trim()) {
-      return;
-    }
-
-    const folderName = enteredName.trim().replace(/[^a-zA-Z0-9._-]/g, '-');
-    const relativePath = `${selectedParent}/${folderName}`;
-    await this.fileSystemService.createRequestFolder(relativePath);
-    this.stateManager.setTargetFolderPath(relativePath);
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Folder created.' });
-    await this.loadInitialData();
-  }
-
-  private async deleteFolder(relativePath: string) {
-    if (!relativePath || relativePath === '.request') {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'Select a folder to delete.' });
-      return;
-    }
-
-    const folderName = relativePath.split('/').pop() || relativePath;
-    const confirmation = await vscode.window.showWarningMessage(
-      `Delete folder "${folderName}" and all its contents?`,
-      { modal: true },
-      'Delete'
-    );
-    if (confirmation !== 'Delete') {
-      return;
-    }
-
-    const activeRequestPath = this.stateManager.getState().activeRequestPath;
-    await this.fileSystemService.deleteRequestFolder(relativePath);
-    if (activeRequestPath?.startsWith(`${relativePath}/`)) {
-      this.stateManager.setActiveRequestPath('');
-      this.stateManager.setActiveRequest(undefined as any);
-    }
-    this.stateManager.setTargetFolderPath('.request');
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Folder deleted.' });
-    await this.loadInitialData();
-    await this.openFirstAvailableRequest();
-  }
-
-  private async renameRequest() {
-    const activeRequestPath = this.stateManager.getState().activeRequestPath;
-    const activeRequest = this.stateManager.getState().activeRequest;
-    if (!activeRequestPath) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'Select a request to rename.' });
-      return;
-    }
-
-    const currentName = activeRequestPath.split('/').pop()?.replace(/\.json$/i, '') ?? 'request';
-    const newName = await vscode.window.showInputBox({ prompt: 'New request name', value: currentName, ignoreFocusOut: true });
-    if (!newName || !newName.trim()) {
-      return;
-    }
-
-    if (!activeRequest) {
-      return;
-    }
-
-    const sanitized = this.sanitizeRequestName(newName);
-    const newPath = this.buildRequestPath(activeRequestPath, sanitized);
-
-    if (newPath === activeRequestPath) {
-      return;
-    }
-
-    if (await this.fileSystemService.requestPathExists(newPath)) {
-      this.panel.webview.postMessage({ command: 'validationErrors', payload: [`A request named "${sanitized}" already exists in this folder.`] });
-      return;
-    }
-
-    const updatedRequest: RequestFile = {
-      ...activeRequest,
-      name: sanitized,
-      relativePath: newPath
-    };
-
-    await this.fileSystemService.writeRequestFile(newPath, updatedRequest);
-    await this.fileSystemService.deleteRequestFile(activeRequestPath);
-    this.stateManager.setActiveRequestPath(newPath);
-    this.stateManager.setActiveRequest(updatedRequest);
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Request renamed.' });
-    await this.loadInitialData();
-  }
-
-  private async openRequestFile() {
-    const activeRequestPath = this.stateManager.getState().activeRequestPath;
-    if (!activeRequestPath) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'No active request selected.' });
-      return;
-    }
-
-    const uri = vscode.Uri.file(vscode.workspace.workspaceFolders?.[0].uri.fsPath + '/' + activeRequestPath);
-    const document = await vscode.workspace.openTextDocument(uri);
-    await vscode.window.showTextDocument(document, { preview: false });
-  }
-
-  private async createEnvironment() {
-    const envName = await vscode.window.showInputBox({ prompt: 'Environment name', placeHolder: 'local', ignoreFocusOut: true });
-    if (!envName || !envName.trim()) {
-      return;
-    }
-
-    const safeName = envName.trim().replace(/[^a-zA-Z0-9._-]/g, '-');
-    const duplicate = this.stateManager.getState().environments.some(env => env.id === safeName);
-    if (duplicate) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'Environment already exists.' });
-      return;
-    }
-
-    const relativePath = `.environments/${safeName}.json`;
-    await this.fileSystemService.createEnvironmentFile(relativePath, { values: {} });
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Environment created.' });
-    await this.loadInitialData();
-  }
-
-  private async deleteRequest() {
-    const activeRequestPath = this.stateManager.getState().activeRequestPath;
-    if (!activeRequestPath) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'No active request to delete.' });
-      return;
-    }
-
-    const requestName = activeRequestPath.split('/').pop()?.replace(/\.json$/i, '') || activeRequestPath;
-    const confirmation = await vscode.window.showWarningMessage(
-      `Delete request "${requestName}"?`,
-      { modal: true },
-      'Delete'
-    );
-    if (confirmation !== 'Delete') {
-      return;
-    }
-
-    await this.fileSystemService.deleteRequestFile(activeRequestPath);
-    this.stateManager.setActiveRequestPath('');
-    this.stateManager.setActiveRequest(undefined as any);
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Request deleted.' });
-    await this.loadInitialData();
-    await this.openFirstAvailableRequest();
-  }
-
-  private async deleteRequestAtPath(relativePath: string) {
-    if (!relativePath) {
-      return;
-    }
-
-    const requestName = relativePath.split('/').pop()?.replace(/\.json$/i, '') || relativePath;
-    const confirmation = await vscode.window.showWarningMessage(
-      `Delete request "${requestName}"?`,
-      { modal: true },
-      'Delete'
-    );
-    if (confirmation !== 'Delete') {
-      return;
-    }
-
-    await this.fileSystemService.deleteRequestFile(relativePath);
-    if (this.stateManager.getState().activeRequestPath === relativePath) {
-      this.stateManager.setActiveRequestPath('');
-      this.stateManager.setActiveRequest(undefined as any);
-    }
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Request deleted.' });
-    await this.loadInitialData();
-    await this.openFirstAvailableRequest();
-  }
-
-  private async duplicateRequestAtPath(relativePath: string) {
-    if (!relativePath) {
-      return;
-    }
-
-    const requestFile = await this.fileSystemService.readRequestFile(relativePath);
-    const directory = relativePath.split('/').slice(0, -1).join('/') || '.request';
-    const sourceName = relativePath.split('/').pop()?.replace(/\.json$/i, '') || 'request';
-    const baseName = `${sourceName}-copy-${Date.now()}`;
-    const targetPath = `${directory}/${baseName}.json`;
-
-    const duplicate: RequestFile = {
-      ...requestFile,
-      name: baseName,
-      relativePath: targetPath,
-      request: {
-        ...requestFile.request,
-        headers: typeof requestFile.request.headers === 'object' && requestFile.request.headers !== null && !Array.isArray(requestFile.request.headers)
-          ? { ...requestFile.request.headers }
-          : (requestFile.request.headers || '')
-      },
-      scripts: {
-        pre: requestFile.scripts?.pre ?? '',
-        after: requestFile.scripts?.after ?? ''
-      }
-    };
-
-    await this.fileSystemService.createRequestFile(targetPath, duplicate);
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Request duplicated.' });
-    await this.loadInitialData();
-    await this.openRequest(targetPath);
-  }
-
-  private async renameRequestAtPath(relativePath: string) {
-    if (!relativePath) {
-      return;
-    }
-
-    const request = await this.fileSystemService.readRequestFile(relativePath);
-    const currentName = relativePath.split('/').pop()?.replace(/\.json$/i, '') ?? 'request';
-    const newName = await vscode.window.showInputBox({ prompt: 'New request name', value: currentName, ignoreFocusOut: true });
-    if (!newName || !newName.trim()) {
-      return;
-    }
-
-    const sanitized = this.sanitizeRequestName(newName);
-    const newPath = this.buildRequestPath(relativePath, sanitized);
-    if (newPath === relativePath) {
-      return;
-    }
-
-    if (await this.fileSystemService.requestPathExists(newPath)) {
-      this.panel.webview.postMessage({ command: 'validationErrors', payload: [`A request named "${sanitized}" already exists in this folder.`] });
-      return;
-    }
-
-    await this.fileSystemService.writeRequestFile(newPath, {
-      ...request,
-      name: sanitized,
-      relativePath: newPath
-    });
-    await this.fileSystemService.deleteRequestFile(relativePath);
-
-    if (this.stateManager.getState().activeRequestPath === relativePath) {
-      this.stateManager.setActiveRequestPath(newPath);
-    }
-
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Request renamed.' });
-    await this.loadInitialData();
-    if (this.stateManager.getState().activeRequestPath === newPath) {
-      await this.openRequest(newPath);
-    }
-  }
-
-  private async renameFolderAtPath(relativePath: string) {
-    if (!relativePath || relativePath === '.request') {
-      return;
-    }
-
-    const currentName = relativePath.split('/').pop() || 'folder';
-    const newName = await vscode.window.showInputBox({ prompt: 'New folder name', value: currentName, ignoreFocusOut: true });
-    if (!newName || !newName.trim()) {
-      return;
-    }
-
-    const sanitized = newName.trim().replace(/[^a-zA-Z0-9._-]/g, '-');
-    const parent = relativePath.split('/').slice(0, -1).join('/') || '.request';
-    const newPath = `${parent}/${sanitized}`;
-    if (newPath === relativePath) {
-      return;
-    }
-
-    if (await this.fileSystemService.requestPathExists(newPath)) {
-      this.panel.webview.postMessage({ command: 'notification', payload: `A folder named "${sanitized}" already exists.` });
-      return;
-    }
-
-    await this.fileSystemService.renameRequestFolder(relativePath, newPath);
-
-    const activePath = this.stateManager.getState().activeRequestPath;
-    if (activePath?.startsWith(`${relativePath}/`)) {
-      const movedActivePath = `${newPath}${activePath.slice(relativePath.length)}`;
-      this.stateManager.setActiveRequestPath(movedActivePath);
-    }
-    if (this.stateManager.getState().targetFolderPath?.startsWith(relativePath)) {
-      this.stateManager.setTargetFolderPath(newPath);
-    }
-
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Folder renamed.' });
-    await this.loadInitialData();
-    const updatedActivePath = this.stateManager.getState().activeRequestPath;
-    if (updatedActivePath) {
-      await this.openRequest(updatedActivePath);
-    }
-  }
-
-  private async moveRequestToFolder(payload: { requestPath?: string; targetFolderPath?: string }) {
-    const requestPath = payload?.requestPath;
-    const targetFolderPath = this.normalizeRequestFolder(payload?.targetFolderPath || '.request');
-    if (!requestPath) {
-      return;
-    }
-
-    const currentFolder = requestPath.split('/').slice(0, -1).join('/') || '.request';
-    if (currentFolder === targetFolderPath) {
-      return;
-    }
-
-    const destination = `${targetFolderPath}/${requestPath.split('/').pop()}`;
-    if (await this.fileSystemService.requestPathExists(destination)) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'A request with the same name already exists in target folder.' });
-      return;
-    }
-
-    const movedPath = await this.fileSystemService.moveRequestFile(requestPath, targetFolderPath);
-    if (this.stateManager.getState().activeRequestPath === requestPath) {
-      this.stateManager.setActiveRequestPath(movedPath);
-    }
-
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Request moved.' });
-    await this.loadInitialData();
-    if (this.stateManager.getState().activeRequestPath === movedPath) {
-      await this.openRequest(movedPath);
-    }
-  }
-
-  private async moveFolderToFolder(payload: { folderPath?: string; targetFolderPath?: string }) {
-    const folderPath = payload?.folderPath;
-    const targetFolderPath = this.normalizeRequestFolder(payload?.targetFolderPath || '.request');
-    if (!folderPath || folderPath === '.request') {
-      return;
-    }
-
-    if (targetFolderPath === folderPath || targetFolderPath.startsWith(`${folderPath}/`)) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'Cannot move a folder into itself.' });
-      return;
-    }
-
-    const destination = `${targetFolderPath}/${folderPath.split('/').pop()}`;
-    if (await this.fileSystemService.requestPathExists(destination)) {
-      this.panel.webview.postMessage({ command: 'notification', payload: 'A folder with the same name already exists in target folder.' });
-      return;
-    }
-
-    const movedFolderPath = await this.fileSystemService.moveRequestFolder(folderPath, targetFolderPath);
-
-    const activePath = this.stateManager.getState().activeRequestPath;
-    if (activePath?.startsWith(`${folderPath}/`)) {
-      const movedActivePath = `${movedFolderPath}${activePath.slice(folderPath.length)}`;
-      this.stateManager.setActiveRequestPath(movedActivePath);
     }
 
     const targetFolder = this.stateManager.getState().targetFolderPath;
-    if (targetFolder?.startsWith(folderPath)) {
-      this.stateManager.setTargetFolderPath(`${movedFolderPath}${targetFolder.slice(folderPath.length)}`);
+    if (targetFolder !== REQUEST_ROOT && !findNode(requestTree, targetFolder)) {
+      this.stateManager.setTargetFolderPath(REQUEST_ROOT);
     }
 
-    this.panel.webview.postMessage({ command: 'notification', payload: 'Folder moved.' });
-    await this.loadInitialData();
-
-    const nextActivePath = this.stateManager.getState().activeRequestPath;
-    if (nextActivePath) {
-      await this.openRequest(nextActivePath);
+    // When the panel opens, go back to the request that was open last time
+    // (or the first one), so the panel never starts empty.
+    if (!this.initialRequestRestored) {
+      this.initialRequestRestored = true;
+      if (!this.stateManager.getState().activeRequestPath) {
+        const remembered = this.context.workspaceState.get<string | undefined>(STORAGE_KEY_REQUEST);
+        const rememberedNode = remembered ? findNode(requestTree, remembered) : undefined;
+        const initialPath = rememberedNode && rememberedNode.type === 'request' && !rememberedNode.invalid
+          ? rememberedNode.relativePath
+          : findFirstRequestPath(requestTree);
+        if (initialPath) {
+          this.stateManager.setActiveRequestPath(initialPath);
+          this.stateManager.setTargetFolderPath(parentFolder(initialPath));
+        }
+      }
     }
+
+    const activeRequestPath = this.stateManager.getState().activeRequestPath;
+    if (activeRequestPath) {
+      if (!findNode(requestTree, activeRequestPath)) {
+        // The file is gone (deleted or renamed outside of Fer).
+        this.stateManager.clearActiveRequest();
+      } else {
+        try {
+          const requestFile = await this.fileSystemService.readRequestFile(activeRequestPath);
+          this.stateManager.setActiveRequest(activeRequestPath, requestFile);
+        } catch {
+          // Temporarily unreadable (e.g. half-saved JSON): keep showing the last good copy.
+        }
+      }
+    }
+
+    this.refreshState();
+  }
+
+  private refreshState() {
+    const state = this.stateManager.getState();
+    if (this.initialRequestRestored && state.activeRequestPath !== this.rememberedRequestPath) {
+      this.rememberedRequestPath = state.activeRequestPath;
+      void this.context.workspaceState.update(STORAGE_KEY_REQUEST, state.activeRequestPath);
+    }
+    const visibleVariables = this.environmentService.listVariables();
+    const variableLookup = Object.fromEntries(visibleVariables.map(variable => [variable.name, variable.value]));
+    const variableSources = Object.fromEntries(visibleVariables.map(variable => [variable.name, variable.source]));
+
+    this.post({
+      command: 'state',
+      payload: {
+        requestTree: this.attachRequestStatuses(state.requestTree),
+        // Only what the selector needs; variable values travel in variableLookup.
+        environments: state.environments.map(env => ({ id: env.id, name: env.name })),
+        activeEnvironmentId: state.activeEnvironmentId,
+        activeRequestPath: state.activeRequestPath,
+        activeRequest: state.activeRequest,
+        targetFolderPath: state.targetFolderPath,
+        variableLookup,
+        variableSources,
+        dynamicVariables: DYNAMIC_VARIABLE_NAMES
+      }
+    });
+  }
+
+  private attachRequestStatuses(tree: RequestTreeNode[]): RequestTreeNode[] {
+    return tree.map(node => {
+      if (node.type === 'request') {
+        return { ...node, status: this.requestStatuses.get(node.relativePath) };
+      }
+      return { ...node, children: node.children ? this.attachRequestStatuses(node.children) : undefined };
+    });
+  }
+
+  /** Keeps in-memory references valid after a file or folder moved from oldPath to newPath. */
+  private applyPathChange(oldPath: string, newPath: string) {
+    const remap = (candidate: string | undefined): string | undefined => {
+      if (!candidate) {
+        return undefined;
+      }
+      if (candidate === oldPath) {
+        return newPath;
+      }
+      return candidate.startsWith(`${oldPath}/`) ? `${newPath}${candidate.slice(oldPath.length)}` : undefined;
+    };
+
+    const state = this.stateManager.getState();
+    const movedActivePath = remap(state.activeRequestPath);
+    if (movedActivePath) {
+      this.stateManager.setActiveRequestPath(movedActivePath);
+    }
+    const movedTarget = remap(state.targetFolderPath);
+    if (movedTarget) {
+      this.stateManager.setTargetFolderPath(movedTarget);
+    }
+
+    for (const [knownPath, status] of Array.from(this.requestStatuses.entries())) {
+      const moved = remap(knownPath);
+      if (moved) {
+        this.requestStatuses.delete(knownPath);
+        this.requestStatuses.set(moved, status);
+      }
+    }
+  }
+
+  private forgetPath(removedPath: string) {
+    const isInside = (candidate: string | undefined) =>
+      !!candidate && (candidate === removedPath || candidate.startsWith(`${removedPath}/`));
+
+    const state = this.stateManager.getState();
+    if (isInside(state.activeRequestPath)) {
+      this.stateManager.clearActiveRequest();
+    }
+    if (isInside(state.targetFolderPath)) {
+      this.stateManager.setTargetFolderPath(REQUEST_ROOT);
+    }
+    for (const knownPath of Array.from(this.requestStatuses.keys())) {
+      if (isInside(knownPath)) {
+        this.requestStatuses.delete(knownPath);
+      }
+    }
+  }
+
+  // ------------------------------------------------------------ requests --
+
+  private async openRequest(relativePath: string): Promise<boolean> {
+    if (!relativePath) {
+      return false;
+    }
+    let requestFile: RequestFile;
+    try {
+      requestFile = await this.fileSystemService.readRequestFile(relativePath);
+    } catch (error) {
+      this.notifyError(error);
+      this.refreshState();
+      return false;
+    }
+
+    this.stateManager.setActiveRequest(relativePath, requestFile);
+    this.stateManager.setTargetFolderPath(parentFolder(relativePath));
+    this.refreshState();
+    return true;
+  }
+
+  private async openRequestWithAutosave(payload: { nextRequestPath?: string; currentRequestPath?: string; currentRequestFile?: unknown }) {
+    if (payload?.currentRequestPath && payload.currentRequestFile) {
+      const saved = await this.saveRequest(payload.currentRequestPath, payload.currentRequestFile);
+      if (!saved) {
+        // Stay on the current request so the problem can be fixed instead of losing the edits.
+        return;
+      }
+    }
+    if (payload?.nextRequestPath) {
+      await this.openRequest(payload.nextRequestPath);
+    }
+  }
+
+  private async openFirstAvailableRequest() {
+    const nextPath = findFirstRequestPath(this.stateManager.getState().requestTree);
+    if (nextPath && await this.openRequest(nextPath)) {
+      return;
+    }
+    this.stateManager.clearActiveRequest();
+    this.refreshState();
+  }
+
+  /** Saves the editor content. Returns false (after telling the webview why) when it could not be saved. */
+  private async saveRequest(relativePath: unknown, rawRequestFile: unknown): Promise<boolean> {
+    if (typeof relativePath !== 'string' || !relativePath || !rawRequestFile || typeof rawRequestFile !== 'object') {
+      this.showValidationErrors(['Nothing to save: no request is open.']);
+      return false;
+    }
+
+    const currentPath = FileSystemService.normalizeRelativePath(relativePath);
+    const requestFile = coerceRequestFile(rawRequestFile);
+
+    const sanitizedName = sanitizeFileName(requestFile.name);
+    if (!sanitizedName) {
+      this.showValidationErrors(['Request name is required (letters, digits, ".", "_" or "-").']);
+      return false;
+    }
+
+    const nextPath = `${parentFolder(currentPath)}/${sanitizedName}.json`;
+    requestFile.name = sanitizedName;
+    requestFile.relativePath = nextPath;
+
+    try {
+      if (nextPath !== currentPath) {
+        // A case-only rename ("users" -> "Users") hits the same file on Windows/macOS.
+        const caseOnlyRename = nextPath.toLowerCase() === currentPath.toLowerCase();
+        if (!caseOnlyRename && await this.fileSystemService.requestPathExists(nextPath)) {
+          this.showValidationErrors([`A request named "${sanitizedName}" already exists in this folder.`]);
+          return false;
+        }
+        await this.fileSystemService.renameRequestFile(currentPath, nextPath, requestFile);
+        this.applyPathChange(currentPath, nextPath);
+      } else {
+        await this.fileSystemService.writeRequestFile(nextPath, requestFile);
+      }
+    } catch (error: any) {
+      this.showValidationErrors([`Could not save the request: ${error?.message ?? error}`]);
+      return false;
+    }
+
+    if (this.stateManager.getState().activeRequestPath === nextPath) {
+      this.stateManager.setActiveRequest(nextPath, requestFile);
+    }
+    this.stateManager.setRequestTree(await this.fileSystemService.readRequestTree());
+    this.refreshState();
+    return true;
+  }
+
+  private async createRequest(folderOverride?: unknown) {
+    const folder = this.normalizeRequestFolder(folderOverride || this.stateManager.getState().targetFolderPath);
+    const name = await this.promptForName({
+      prompt: `New request in ${folder}`,
+      placeHolder: 'get-users',
+      exists: candidate => this.fileSystemService.requestPathExists(`${folder}/${candidate}.json`),
+      existsMessage: candidate => `A request named "${candidate}" already exists in this folder.`
+    });
+    if (!name) {
+      return;
+    }
+
+    const relativePath = `${folder}/${name}.json`;
+    await this.fileSystemService.writeRequestFile(relativePath, {
+      name,
+      request: {
+        method: 'GET',
+        url: '',
+        headers: { 'Content-Type': 'application/json' },
+        body: ''
+      },
+      scripts: { pre: '', after: '' },
+      ignoreSsl: false
+    });
+
+    this.stateManager.setActiveRequestPath(relativePath);
+    await this.reload();
+    this.notify('New request created.');
+  }
+
+  private async duplicateRequest(relativePath: string) {
+    if (!relativePath) {
+      return;
+    }
+
+    const source = await this.fileSystemService.readRequestFile(relativePath);
+    const sourceName = path.posix.basename(relativePath).replace(/\.json$/i, '');
+    const target = await this.fileSystemService.findAvailableRequestPath(parentFolder(relativePath), `${sourceName}-copy`);
+
+    await this.fileSystemService.writeRequestFile(target.relativePath, { ...source, name: target.name });
+    await this.fileSystemService.placeAfter(relativePath, target.relativePath);
+    this.stateManager.setActiveRequestPath(target.relativePath);
+    await this.reload();
+    this.notify('Request duplicated.');
+  }
+
+  /** Copies a folder with all its requests and sub-folders, next to the original. */
+  private async duplicateFolder(relativePath: string) {
+    if (!relativePath || relativePath === REQUEST_ROOT) {
+      return;
+    }
+
+    const copyPath = await this.fileSystemService.duplicateRequestFolder(relativePath);
+    this.stateManager.setTargetFolderPath(copyPath);
+    await this.reload();
+    this.notify(`Folder duplicated as "${path.posix.basename(copyPath)}".`);
+  }
+
+  private async renameRequest(relativePath: string) {
+    if (!relativePath) {
+      return;
+    }
+
+    const folder = parentFolder(relativePath);
+    const currentName = path.posix.basename(relativePath).replace(/\.json$/i, '');
+    const newName = await this.promptForName({
+      prompt: 'New request name',
+      value: currentName,
+      exists: async candidate => candidate.toLowerCase() !== currentName.toLowerCase()
+        && this.fileSystemService.requestPathExists(`${folder}/${candidate}.json`),
+      existsMessage: candidate => `A request named "${candidate}" already exists in this folder.`
+    });
+    if (!newName || newName === currentName) {
+      return;
+    }
+
+    const newPath = `${folder}/${newName}.json`;
+    const request = await this.fileSystemService.readRequestFile(relativePath);
+    await this.fileSystemService.renameRequestFile(relativePath, newPath, { ...request, name: newName });
+    this.applyPathChange(relativePath, newPath);
+    await this.reload();
+    this.notify('Request renamed.');
+  }
+
+  private async deleteRequest(relativePath: string) {
+    if (!relativePath) {
+      return;
+    }
+
+    const requestName = path.posix.basename(relativePath).replace(/\.json$/i, '');
+    const confirmation = await vscode.window.showWarningMessage(
+      `Delete request "${requestName}"?`,
+      { modal: true, detail: 'It will be moved to the trash.' },
+      'Delete'
+    );
+    if (confirmation !== 'Delete') {
+      return;
+    }
+
+    const wasActive = this.stateManager.getState().activeRequestPath === relativePath;
+    await this.fileSystemService.deleteRequestFile(relativePath);
+    this.forgetPath(relativePath);
+    await this.reload();
+    if (wasActive) {
+      await this.openFirstAvailableRequest();
+    }
+    this.notify('Request deleted.');
+  }
+
+  // ------------------------------------------------------------- folders --
+
+  private async createFolder(parentOverride?: unknown) {
+    const parent = this.normalizeRequestFolder(parentOverride || this.stateManager.getState().targetFolderPath);
+    const name = await this.promptForName({
+      prompt: `New folder in ${parent}`,
+      placeHolder: 'auth',
+      exists: candidate => this.fileSystemService.requestPathExists(`${parent}/${candidate}`),
+      existsMessage: candidate => `A folder named "${candidate}" already exists here.`
+    });
+    if (!name) {
+      return;
+    }
+
+    const relativePath = `${parent}/${name}`;
+    await this.fileSystemService.createRequestFolder(relativePath);
+    this.stateManager.setTargetFolderPath(relativePath);
+    await this.reload();
+    this.notify('Folder created.');
+  }
+
+  private async renameFolder(relativePath: string) {
+    if (!relativePath || relativePath === REQUEST_ROOT) {
+      return;
+    }
+
+    const parent = parentFolder(relativePath);
+    const currentName = path.posix.basename(relativePath);
+    const newName = await this.promptForName({
+      prompt: 'New folder name',
+      value: currentName,
+      exists: async candidate => candidate.toLowerCase() !== currentName.toLowerCase()
+        && this.fileSystemService.requestPathExists(`${parent}/${candidate}`),
+      existsMessage: candidate => `A folder named "${candidate}" already exists here.`
+    });
+    if (!newName || newName === currentName) {
+      return;
+    }
+
+    const newPath = `${parent}/${newName}`;
+    await this.fileSystemService.renameRequestFolder(relativePath, newPath);
+    this.applyPathChange(relativePath, newPath);
+    await this.reload();
+    this.notify('Folder renamed.');
+  }
+
+  private async deleteFolder(relativePath: string) {
+    if (!relativePath || relativePath === REQUEST_ROOT) {
+      return;
+    }
+
+    const folderName = path.posix.basename(relativePath);
+    const confirmation = await vscode.window.showWarningMessage(
+      `Delete folder "${folderName}" and all its contents?`,
+      { modal: true, detail: 'It will be moved to the trash.' },
+      'Delete'
+    );
+    if (confirmation !== 'Delete') {
+      return;
+    }
+
+    const activePath = this.stateManager.getState().activeRequestPath;
+    const containedActive = !!activePath && activePath.startsWith(`${relativePath}/`);
+    await this.fileSystemService.deleteRequestFolder(relativePath);
+    this.forgetPath(relativePath);
+    await this.reload();
+    if (containedActive) {
+      await this.openFirstAvailableRequest();
+    }
+    this.notify('Folder deleted.');
+  }
+
+  // ------------------------------------------------------ move & reorder --
+
+  /** Moves a request or folder into `targetFolder`. Returns the new path, or undefined when nothing moved. */
+  private async moveIntoFolder(itemPath: string, itemType: 'request' | 'folder', targetFolder: string): Promise<string | undefined> {
+    if (itemType === 'folder' && (targetFolder === itemPath || targetFolder.startsWith(`${itemPath}/`))) {
+      this.notifyError('Cannot move a folder into itself.');
+      return undefined;
+    }
+
+    const destination = `${targetFolder}/${path.posix.basename(itemPath)}`;
+    if (await this.fileSystemService.requestPathExists(destination)) {
+      this.notifyError('An item with the same name already exists in the target folder.');
+      return undefined;
+    }
+
+    const movedPath = itemType === 'request'
+      ? await this.fileSystemService.moveRequestFile(itemPath, targetFolder)
+      : await this.fileSystemService.moveRequestFolder(itemPath, targetFolder);
+    this.applyPathChange(itemPath, movedPath);
+    return movedPath;
+  }
+
+  private async moveItem(itemPath: unknown, itemType: 'request' | 'folder', targetFolderPath: unknown) {
+    if (typeof itemPath !== 'string' || !itemPath || itemPath === REQUEST_ROOT) {
+      return;
+    }
+    const targetFolder = this.normalizeRequestFolder(targetFolderPath);
+    if (parentFolder(itemPath) === targetFolder) {
+      return;
+    }
+
+    const movedPath = await this.moveIntoFolder(itemPath, itemType, targetFolder);
+    if (!movedPath) {
+      return;
+    }
+    await this.reload();
+    this.notify(itemType === 'request' ? 'Request moved.' : 'Folder moved.');
   }
 
   private async reorderItem(payload: { itemPath?: string; itemType?: 'request' | 'folder'; targetParentPath?: string; orderedNames?: string[] }) {
     const itemPath = payload?.itemPath;
     const itemType = payload?.itemType;
     const orderedNames = payload?.orderedNames;
-    if (!itemPath || !itemType || !Array.isArray(orderedNames)) {
+    if (!itemPath || (itemType !== 'request' && itemType !== 'folder') || !Array.isArray(orderedNames)) {
       return;
     }
 
-    const targetParentPath = this.normalizeRequestFolder(payload?.targetParentPath || '.request');
-    const currentParent = itemPath.split('/').slice(0, -1).join('/') || '.request';
-
-    if (currentParent !== targetParentPath) {
-      const itemName = itemPath.split('/').pop() || '';
-      const destination = `${targetParentPath}/${itemName}`;
-
-      if (itemType === 'folder' && (targetParentPath === itemPath || targetParentPath.startsWith(`${itemPath}/`))) {
-        this.panel.webview.postMessage({ command: 'notification', payload: 'Cannot move a folder into itself.' });
+    const targetParent = this.normalizeRequestFolder(payload?.targetParentPath);
+    if (parentFolder(itemPath) !== targetParent) {
+      const movedPath = await this.moveIntoFolder(itemPath, itemType, targetParent);
+      if (!movedPath) {
         return;
-      }
-
-      if (await this.fileSystemService.requestPathExists(destination)) {
-        this.panel.webview.postMessage({ command: 'notification', payload: 'An item with the same name already exists in target folder.' });
-        return;
-      }
-
-      const activeRequestPath = this.stateManager.getState().activeRequestPath;
-      if (itemType === 'request') {
-        const movedPath = await this.fileSystemService.moveRequestFile(itemPath, targetParentPath);
-        if (activeRequestPath === itemPath) {
-          this.stateManager.setActiveRequestPath(movedPath);
-        }
-      } else {
-        const movedFolderPath = await this.fileSystemService.moveRequestFolder(itemPath, targetParentPath);
-        if (activeRequestPath?.startsWith(`${itemPath}/`)) {
-          this.stateManager.setActiveRequestPath(`${movedFolderPath}${activeRequestPath.slice(itemPath.length)}`);
-        }
       }
     }
 
-    await this.fileSystemService.reorderChildren(targetParentPath, orderedNames);
-    await this.loadInitialData();
+    await this.fileSystemService.reorderChildren(targetParent, orderedNames.map(String));
+    await this.reload();
   }
 
-  private async openFirstAvailableRequest() {
-    const nextPath = this.findFirstRequestPath(this.stateManager.getState().requestTree);
-    if (!nextPath) {
-      this.stateManager.setActiveRequestPath('');
-      this.stateManager.setActiveRequest(undefined as any);
+  // -------------------------------------------------------- environments --
+
+  private setEnvironment(environmentId: string | undefined) {
+    if (!environmentId || !this.environmentService.getEnvironment(environmentId)) {
       this.refreshState();
       return;
     }
-
-    await this.openRequest(nextPath);
+    this.stateManager.setActiveEnvironment(environmentId);
+    this.environmentService.setActiveEnvironment(environmentId);
+    void this.context.workspaceState.update(STORAGE_KEY_ENV, environmentId);
+    this.refreshState();
   }
 
-  private findFirstRequestPath(nodes: import('./types').RequestTreeNode[]): string | undefined {
-    for (const node of nodes) {
-      if (node.type === 'request') {
-        return node.relativePath;
-      }
-      if (node.children?.length) {
-        const fromChild = this.findFirstRequestPath(node.children);
-        if (fromChild) {
-          return fromChild;
-        }
-      }
-    }
-    return undefined;
-  }
-
-  private validateRequestFile(requestFile: RequestFile): string[] {
-    const errors: string[] = [];
-    const name = requestFile.name?.trim();
-    const method = requestFile.request.method?.trim().toUpperCase();
-    const url = requestFile.request.url?.trim();
-
+  private async createEnvironment() {
+    const name = await this.promptForName({
+      prompt: 'New environment name',
+      placeHolder: 'local',
+      exists: async candidate => this.stateManager.getState().environments.some(env => env.id.toLowerCase() === candidate.toLowerCase()),
+      existsMessage: candidate => `An environment named "${candidate}" already exists.`
+    });
     if (!name) {
-      errors.push('Request name is required.');
-    }
-
-    const allowedMethods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
-    if (!method) {
-      errors.push('Request method is required.');
-    } else if (!allowedMethods.includes(method)) {
-      errors.push(`Request method must be one of: ${allowedMethods.join(', ')}.`);
-    }
-
-    if (!url) {
-      errors.push('Request URL is required.');
-    } else if (!this.isSafeUrl(url)) {
-      errors.push('Request URL is not valid. Use a valid URL or a variable placeholder like {{baseUrl}}.');
-    }
-
-    if (typeof requestFile.scripts.pre !== 'string' || typeof requestFile.scripts.after !== 'string') {
-      errors.push('Scripts must be text values.');
-    }
-
-    return errors;
-  }
-
-  private isSafeUrl(url: string): boolean {
-    if (url.includes('{{') && url.includes('}}')) {
-      return true;
-    }
-    try {
-      new URL(url);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private async sendActiveRequest() {
-    const activeRequest = this.stateManager.getState().activeRequest;
-    const activeEnvironmentId = this.stateManager.getState().activeEnvironmentId;
-
-    if (!activeRequest || !activeEnvironmentId) {
       return;
     }
 
-    const sendValidationErrors = this.validateRequestFile(activeRequest);
-    if (sendValidationErrors.length) {
-      this.panel.webview.postMessage({
-        command: 'response',
+    await this.fileSystemService.writeEnvironmentFile({ id: name, name, values: {} });
+    this.stateManager.setActiveEnvironment(name);
+    void this.context.workspaceState.update(STORAGE_KEY_ENV, name);
+    await this.reload();
+    this.notify('Environment created. Add your variables under "values".');
+    await this.showFileBeside(this.fileSystemService.environmentAbsolutePath(name));
+  }
+
+  private async openEnvironmentFile() {
+    const environmentId = this.stateManager.getState().activeEnvironmentId;
+    if (!environmentId) {
+      await this.createEnvironment();
+      return;
+    }
+    await this.showFileBeside(this.fileSystemService.environmentAbsolutePath(environmentId));
+  }
+
+  private async openRequestFile(relativePath?: string) {
+    const target = relativePath || this.stateManager.getState().activeRequestPath;
+    if (!target) {
+      this.notifyError('No request selected.');
+      return;
+    }
+    await this.showFileBeside(this.fileSystemService.requestFileAbsolutePath(target));
+  }
+
+  private async showFileBeside(absolutePath: string) {
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(absolutePath));
+    await vscode.window.showTextDocument(document, { preview: false, viewColumn: vscode.ViewColumn.Beside });
+  }
+
+  // ---------------------------------------------------------------- send --
+
+  private async sendActiveRequest(payload?: { currentRequestPath?: string; currentRequestFile?: unknown }) {
+    if (this.activeSend) {
+      return;
+    }
+
+    // Save (when the editor had changes) and snapshot the request while holding
+    // the queue; the network call itself must not block other panel actions.
+    const snapshot = await this.enqueue(async (): Promise<RequestFile | undefined> => {
+      if (payload?.currentRequestPath && payload.currentRequestFile) {
+        const saved = await this.saveRequest(payload.currentRequestPath, payload.currentRequestFile);
+        if (!saved) {
+          return undefined;
+        }
+      }
+      const activeRequest = this.stateManager.getState().activeRequest;
+      return activeRequest ? structuredClone(activeRequest) : undefined;
+    }).catch(error => {
+      this.notifyError(error);
+      return undefined;
+    });
+
+    if (!snapshot || this.activeSend) {
+      this.post({ command: 'sendAborted' });
+      return;
+    }
+
+    const requestPath = snapshot.relativePath;
+    const abortController = new AbortController();
+    this.activeSend = abortController;
+    this.post({ command: 'sendStarted', payload: { requestPath } });
+
+    let result: RunResult;
+    try {
+      result = await this.requestRunner.run(snapshot, {
+        signal: abortController.signal,
+        persistVariables: scopes => this.persistVariables(scopes),
+        cookieJar: this.rememberCookies ? this.cookieJar : undefined,
+        network: this.scriptNetwork
+      });
+    } catch (error: any) {
+      result = {
         payload: {
           status: 0,
+          statusText: '',
           timeMs: 0,
           size: 0,
           headers: {},
-          body: `Cannot send request:\n${sendValidationErrors.join('\n')}`,
-          scriptOutput: {
-            logs: ['Fix request validation errors before sending.']
-          }
-        }
-      });
-      return;
+          body: `Request failed: ${error?.message ?? String(error)}`,
+          failed: true,
+          scriptOutput: { logs: [] },
+          tests: []
+        },
+        status: 'error'
+      };
+    } finally {
+      this.activeSend = undefined;
     }
 
-    const runtime = this.environmentService.getAllRuntimeValues();
-    const env = this.environmentService.getEnvironment(activeEnvironmentId);
-    let environmentChanged = false;
-
-    const requestContext = {
-      method: activeRequest.request.method,
-      url: activeRequest.request.url,
-      headers: typeof activeRequest.request.headers === 'object' && activeRequest.request.headers !== null && !Array.isArray(activeRequest.request.headers)
-        ? { ...activeRequest.request.headers }
-        : {},
-      body: activeRequest.request.body || ''
-    };
-
-    const responseContext = {
-      status: 0,
-      headers: {} as Record<string, string>,
-      body: '' as any
-    };
-
-    const persistEnvironmentChanges = async () => {
-      if (!environmentChanged || !env) {
-        return;
-      }
-
-      await this.fileSystemService.writeEnvironmentFileById(activeEnvironmentId, env);
-      environmentChanged = false;
-    };
-
-    const sandboxEnv = {
-      get: (key: string) => this.environmentService.getRuntimeValue(key) ?? env?.values[key],
-      set: (key: string, value: string) => {
-        const normalizedValue = String(value);
-        this.environmentService.setRuntimeValue(key, normalizedValue);
-        if (env) {
-          env.values[key] = normalizedValue;
-          environmentChanged = true;
-        }
-      },
-      delete: (key: string) => {
-        this.environmentService.deleteRuntimeValue(key);
-        if (env && Object.prototype.hasOwnProperty.call(env.values, key)) {
-          delete env.values[key];
-          environmentChanged = true;
-        }
-      }
-    };
-
-    const scriptLogs: string[] = [];
-
-    try {
-      const preResult = this.scriptEngine.run(activeRequest.scripts.pre, {
-        env: sandboxEnv,
-        request: requestContext,
-        response: responseContext
-      });
-      scriptLogs.push(...preResult.logs);
-    } catch (error: any) {
-      try {
-        await persistEnvironmentChanges();
-      } catch (persistError: any) {
-        scriptLogs.push(`Environment save error: ${persistError?.message ?? String(persistError)}`);
-      }
-
-      const knownError = error instanceof ScriptExecutionError ? error : undefined;
-      if (knownError?.logs?.length) {
-        scriptLogs.push(...knownError.logs);
-      }
-      scriptLogs.push(`Pre script error: ${error?.message ?? String(error)}`);
-      this.panel.webview.postMessage({ command: 'response', payload: {
-        status: 0,
-        timeMs: 0,
-        size: 0,
-        headers: {},
-        body: `Pre script error: ${error?.message ?? String(error)}`,
-        scriptOutput: {
-          logs: scriptLogs
-        }
-      } });
-      return;
+    if (result.status && requestPath) {
+      this.requestStatuses.set(requestPath, result.status);
     }
 
-    activeRequest.request.method = requestContext.method;
-    activeRequest.request.url = requestContext.url;
-    activeRequest.request.headers = requestContext.headers;
-    activeRequest.request.body = requestContext.body;
-
-    let networkResponse;
-    try {
-      networkResponse = await this.requestService.send(activeRequest, activeEnvironmentId, activeRequest.ignoreSsl === true);
-    } catch (error: any) {
-      try {
-        await persistEnvironmentChanges();
-      } catch {
-        // Ignore persistence errors on request failure, response already reports network error.
-      }
-      this.panel.webview.postMessage({ command: 'response', payload: { status: 0, timeMs: 0, size: 0, headers: {}, body: `Request failed: ${error?.message ?? String(error)}` } });
-      return;
-    }
-
-    responseContext.status = networkResponse.status;
-    responseContext.headers = networkResponse.headers;
-    responseContext.body = networkResponse.body;
-
-    const status = networkResponse.status >= 200 && networkResponse.status < 300 ? 'success' : networkResponse.status >= 400 && networkResponse.status < 500 ? 'warning' : 'error';
-    if (activeRequest.relativePath) {
-      this.requestStatuses[activeRequest.relativePath] = status;
-    }
-
-    try {
-      const afterResult = this.scriptEngine.run(activeRequest.scripts.after, {
-        env: sandboxEnv,
-        request: requestContext,
-        response: responseContext
-      });
-      scriptLogs.push(...afterResult.logs);
-    } catch (error: any) {
-      const knownError = error instanceof ScriptExecutionError ? error : undefined;
-      if (knownError?.logs?.length) {
-        scriptLogs.push(...knownError.logs);
-      }
-      scriptLogs.push(`After script error: ${error?.message ?? String(error)}`);
-    }
-
-    try {
-      await persistEnvironmentChanges();
-    } catch (persistError: any) {
-      scriptLogs.push(`Environment save error: ${persistError?.message ?? String(persistError)}`);
-    }
-
+    const response: ResponsePayload = { ...result.payload, requestPath };
+    this.post({ command: 'response', payload: response });
     this.refreshState();
-    this.panel.webview.postMessage({ command: 'response', payload: {
-      ...networkResponse,
-      body: networkResponse.body,
-      scriptOutput: {
-        logs: scriptLogs
+  }
+
+  /** Writes the variables a script changed back to their files. */
+  private async persistVariables(scopes: PersistentScope[]) {
+    for (const scope of scopes) {
+      if (scope === 'environment') {
+        const environment = this.environmentService.getActiveEnvironment();
+        if (environment) {
+          await this.fileSystemService.writeEnvironmentFile(environment);
+        }
+      } else {
+        await this.fileSystemService.writeSharedVariables(scope, this.environmentService.getScopeValues(scope));
       }
-    } });
-  }
-
-  private async openRequestWithAutosave(payload: { nextRequestPath: string; currentRequestPath?: string; currentRequestFile?: RequestFile }) {
-    if (payload?.currentRequestPath && payload.currentRequestFile) {
-      await this.saveRequest(payload.currentRequestPath, payload.currentRequestFile);
-    }
-
-    if (payload?.nextRequestPath) {
-      await this.openRequest(payload.nextRequestPath);
     }
   }
 
-  private async sendRequestWithAutosave(payload: { currentRequestPath?: string; currentRequestFile?: RequestFile }) {
-    if (payload?.currentRequestPath && payload.currentRequestFile) {
-      await this.saveRequest(payload.currentRequestPath, payload.currentRequestFile);
+  /** Opens the globals or collection variables file, creating it when needed. */
+  private async openSharedVariablesFile(scope: 'globals' | 'collection') {
+    const filePath = this.fileSystemService.sharedVariablesAbsolutePath(scope);
+    const existing = await this.fileSystemService.readSharedVariables(scope);
+    if (!existing.error && !Object.keys(existing.values).length) {
+      // Make sure the file exists (with its "values" object) before opening it.
+      await this.fileSystemService.writeSharedVariables(scope, existing.values);
     }
-
-    await this.sendActiveRequest();
+    await this.showFileBeside(filePath);
   }
 
-  private attachRequestStatuses(tree: import('./types').RequestTreeNode[]): import('./types').RequestTreeNode[] {
-    return tree.map(node => {
-      if (node.type === 'request') {
-        return {
-          ...node,
-          status: node.relativePath && this.requestStatuses[node.relativePath] !== 'success'
-            ? this.requestStatuses[node.relativePath]
-            : undefined
-        };
-      }
-      return {
-        ...node,
-        children: node.children ? this.attachRequestStatuses(node.children) : undefined
-      };
-    });
-  }
+  // ------------------------------------------------------------- helpers --
 
-  private extractVariablesFromRequest(request: RequestFile | undefined) {
-    if (!request) {
-      return [];
+  private normalizeRequestFolder(folderPath: unknown): string {
+    const normalized = FileSystemService.normalizeRelativePath(typeof folderPath === 'string' ? folderPath : '');
+    if (normalized !== REQUEST_ROOT && !normalized.startsWith(`${REQUEST_ROOT}/`)) {
+      return REQUEST_ROOT;
     }
-
-    const text = [request.request.url, JSON.stringify(request.request.headers || {}), request.request.body || ''].join(' ');
-    const variableNames = Array.from(new Set(Array.from(text.matchAll(/\{\{([^}]+)\}\}/g), m => m[1])));
-    const variables = this.environmentService.listVariables();
-
-    return variableNames.map(name => {
-      const variable = variables.find(v => v.name === name);
-      return {
-        name,
-        value: variable?.value ?? 'MISSING',
-        source: variable?.source ?? 'Missing'
-      };
-    });
+    try {
+      this.fileSystemService.resolveRequestPath(normalized, 'folder');
+      return normalized;
+    } catch {
+      return REQUEST_ROOT;
+    }
   }
 
-  private refreshState() {
-    const state = this.stateManager.getState();
-    const variables = this.extractVariablesFromRequest(state.activeRequest);
-    const variableLookup = Object.fromEntries(this.environmentService.listVariables().map(variable => [variable.name, variable.value]));
-    this.panel.webview.postMessage({
-      command: 'state',
-      payload: {
-        requestTree: this.attachRequestStatuses(state.requestTree),
-        environments: state.environments,
-        activeEnvironmentId: state.activeEnvironmentId,
-        activeRequestPath: state.activeRequestPath,
-        activeRequest: state.activeRequest,
-        targetFolderPath: state.targetFolderPath,
-        variables,
-        variableLookup
+  /**
+   * Asks for a file/folder/environment name. The typed text is sanitized into a
+   * safe file name; the input box explains what it will become and blocks
+   * names that are already taken. Returns undefined when cancelled.
+   */
+  private async promptForName(options: {
+    prompt: string;
+    placeHolder?: string;
+    value?: string;
+    exists: (candidate: string) => Promise<boolean>;
+    existsMessage: (candidate: string) => string;
+  }): Promise<string | undefined> {
+    const entered = await vscode.window.showInputBox({
+      prompt: options.prompt,
+      placeHolder: options.placeHolder,
+      value: options.value,
+      ignoreFocusOut: true,
+      validateInput: async text => {
+        if (!text.trim()) {
+          return undefined;
+        }
+        const candidate = sanitizeFileName(text);
+        if (!candidate) {
+          return 'Use letters, digits, ".", "_" or "-".';
+        }
+        if (candidate !== options.value && await options.exists(candidate)) {
+          return options.existsMessage(candidate);
+        }
+        if (candidate !== text.trim()) {
+          return { message: `Will be saved as "${candidate}".`, severity: vscode.InputBoxValidationSeverity.Info };
+        }
+        return undefined;
       }
     });
-  }
 
-  private sanitizeRequestName(name: string): string {
-    return name.trim().replace(/[^a-zA-Z0-9._-]/g, '-');
+    const name = sanitizeFileName(entered ?? '');
+    return name || undefined;
   }
+}
 
-  private buildRequestPath(relativePath: string, name: string): string {
-    const normalized = String(relativePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
-    const dir = path.posix.dirname(normalized);
-    const requestDir = dir === '.' || !dir.startsWith('.request') ? '.request' : dir;
-    return `${requestDir}/${name}.json`;
-  }
+function parentFolder(relativePath: string): string {
+  const parent = path.posix.dirname(FileSystemService.normalizeRelativePath(relativePath));
+  return parent === '.' || !parent ? REQUEST_ROOT : parent;
+}
 
-  private normalizeRequestFolder(folderPath: string): string {
-    const normalized = String(folderPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
-    if (!normalized || normalized === '.') {
-      return '.request';
+function findNode(nodes: RequestTreeNode[], relativePath: string): RequestTreeNode | undefined {
+  for (const node of nodes) {
+    if (node.relativePath === relativePath) {
+      return node;
     }
-    return normalized.startsWith('.request') ? normalized : '.request';
+    const match = node.children ? findNode(node.children, relativePath) : undefined;
+    if (match) {
+      return match;
+    }
   }
+  return undefined;
+}
+
+function findFirstRequestPath(nodes: RequestTreeNode[]): string | undefined {
+  for (const node of nodes) {
+    if (node.type === 'request' && !node.invalid) {
+      return node.relativePath;
+    }
+    const fromChild = node.children ? findFirstRequestPath(node.children) : undefined;
+    if (fromChild) {
+      return fromChild;
+    }
+  }
+  return undefined;
+}
+
+/** Turns whatever the webview sent into a well-formed request file. */
+function coerceRequestFile(raw: any): RequestFile {
+  const rawHeaders = raw?.request?.headers;
+  const headers = typeof rawHeaders === 'string'
+    ? rawHeaders
+    : rawHeaders && typeof rawHeaders === 'object' && !Array.isArray(rawHeaders)
+      ? Object.fromEntries(Object.entries(rawHeaders).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
+      : rawHeaders === undefined || rawHeaders === null
+        ? {}
+        : JSON.stringify(rawHeaders);
+
+  return {
+    name: typeof raw?.name === 'string' ? raw.name : '',
+    request: {
+      method: typeof raw?.request?.method === 'string' && raw.request.method.trim()
+        ? raw.request.method.trim().toUpperCase()
+        : 'GET',
+      url: typeof raw?.request?.url === 'string' ? raw.request.url : '',
+      headers,
+      body: typeof raw?.request?.body === 'string' ? raw.request.body : ''
+    },
+    scripts: {
+      pre: typeof raw?.scripts?.pre === 'string' ? raw.scripts.pre : '',
+      after: typeof raw?.scripts?.after === 'string' ? raw.scripts.after : ''
+    },
+    ignoreSsl: raw?.ignoreSsl === true
+  };
 }

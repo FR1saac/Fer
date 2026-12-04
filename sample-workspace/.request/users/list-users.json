@@ -1,0 +1,16 @@
+{
+  "name": "list-users",
+  "request": {
+    "method": "GET",
+    "url": "{{baseUrl}}/get?page=1",
+    "headers": {
+      "x-api-key": "{{apiKey}}"
+    },
+    "body": ""
+  },
+  "scripts": {
+    "pre": "",
+    "after": "fer.test('Status code is 200', () => {\n  fer.response.to.have.status(200);\n});\n\nfer.test('The server saw the page parameter', () => {\n  fer.expect(fer.response.json().args.page).to.equal('1');\n});\n\nconsole.log('sent to', fer.response.json().url);"
+  },
+  "ignoreSsl": false
+}

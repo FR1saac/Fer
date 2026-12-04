@@ -1,0 +1,14 @@
+{
+  "name": "chained",
+  "request": {
+    "method": "GET",
+    "url": "{{baseUrl}}/bearer",
+    "headers": {},
+    "body": ""
+  },
+  "scripts": {
+    "pre": "// Ask another endpoint for a value first, then use it in this request.\nconst res = await fer.sendRequest('{{baseUrl}}/uuid');\nfer.variables.set('token', res.json().uuid);\nfer.request.headers.upsert({ key: 'Authorization', value: 'Bearer {{token}}' });",
+    "after": "fer.test('The token from the first request was accepted', () => {\n  fer.response.to.have.status(200);\n  fer.expect(fer.response.json().token).to.equal(fer.variables.get('token'));\n});"
+  },
+  "ignoreSsl": false
+}
