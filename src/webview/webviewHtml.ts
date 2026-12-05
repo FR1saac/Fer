@@ -53,64 +53,91 @@ export function createWebviewHtml(webview: vscode.Webview, extensionUri: vscode.
   ${styles.map(uri => `<link href="${uri}" rel="stylesheet" />`).join('\n  ')}
 </head>
 <body>
-  <div class="toolbar">
-    <div class="toolbar-brand">FER</div>
+  <header class="toolbar">
+    <div class="toolbar-brand" title="Fer">
+      <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect x="1" y="1" width="22" height="22" rx="6.5" fill="#3f5f7f" />
+        <path d="M8.25 17.25V7.25h7.5M8.25 12h5.5" fill="none" stroke="#f6f1e3" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span class="brand-name">FER</span>
+    </div>
     <div class="toolbar-spacer"></div>
     <div class="toolbar-group toolbar-group-right">
       <span class="toolbar-caption">Environment</span>
-      <select id="environmentSelector" class="toolbar-select" aria-label="Active environment"></select>
-      <button id="editEnvironmentButton" class="toolbar-button" type="button" title="Open the active environment's JSON file to edit its variables">Edit</button>
-      <button id="newEnvironmentButton" class="toolbar-button" type="button" title="Create a new environment">New</button>
-      <button id="variablesMenuButton" class="toolbar-button" type="button" title="Collection variables, global variables and cookies">More</button>
+      <span class="select-shell toolbar-select-shell" data-icon="globe">
+        <select id="environmentSelector" class="toolbar-select" aria-label="Active environment"></select>
+      </span>
+      <button id="editEnvironmentButton" class="toolbar-button" type="button" data-icon="edit" title="Open the active environment's JSON file to edit its variables"><span>Edit</span></button>
+      <button id="newEnvironmentButton" class="toolbar-button" type="button" data-icon="plus" title="Create a new environment"><span>New</span></button>
+      <button id="variablesMenuButton" class="toolbar-button" type="button" data-icon="more" title="Collection variables, global variables and cookies"><span>More</span></button>
     </div>
-  </div>
-  <div class="layout">
-    <div class="sidebar">
+  </header>
+  <div class="layout" id="layout">
+    <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <div class="sidebar-title">Requests</div>
         <div class="sidebar-actions">
-          <button id="newRequestButton" class="sidebar-button" type="button" title="New request in the selected folder">+ Request</button>
-          <button id="newFolderButton" class="sidebar-button" type="button" title="New folder in the selected folder">+ Folder</button>
+          <button id="newRequestButton" class="icon-button" type="button" data-icon="newRequest" title="New request in the selected folder" aria-label="New request"></button>
+          <button id="newFolderButton" class="icon-button" type="button" data-icon="newFolder" title="New folder in the selected folder" aria-label="New folder"></button>
         </div>
       </div>
-      <input id="requestSearch" class="sidebar-search" type="text" spellcheck="false" autocomplete="off" placeholder="Search requests" aria-label="Search requests" />
+      <label class="search-box" data-icon="search">
+        <input id="requestSearch" class="sidebar-search" type="text" spellcheck="false" autocomplete="off" placeholder="Search requests" aria-label="Search requests" />
+      </label>
       <div id="requestTree" class="tree" data-no-results-image="${mediaUri('no-results.jpg')}"></div>
-      <div id="treeContextMenu" class="tree-context-menu hidden"></div>
+      <div id="treeContextMenu" class="tree-context-menu hidden" role="menu"></div>
       <div class="sidebar-credit">Created by Shalev Isaac</div>
-    </div>
-    <div class="main">
-      <div class="notification-panel" id="notificationPanel" role="status"></div>
-      <div class="editor-errors" id="editorErrorPanel" role="alert"></div>
-      <div class="editor" id="editorPanel">Loading...</div>
-    </div>
-    <div class="response" id="responseColumn">
-      <div class="response-header response-header-with-action">
-        <span id="responseTitle">Response</span>
-        <span class="response-header-actions">
-          <button id="copyResponseButton" class="sidebar-button hidden" type="button" title="Copy the response body">Copy</button>
-          <button id="clearResponseButton" class="sidebar-button" type="button">Clear</button>
-        </span>
-      </div>
-      <div class="response-text-box">
-        <div id="responsePanel">No response yet.</div>
-        <button id="openResponseFullscreen" class="inline-expand-button hidden" type="button" title="Open response in larger editor">⛶</button>
-      </div>
-      <div id="testResults" class="test-results hidden">
-        <div class="response-header response-header-with-action">
-          <span>Tests</span>
-          <span id="testSummary" class="test-summary"></span>
+    </aside>
+    <div class="splitter splitter-sidebar" id="sidebarSplitter" role="separator" aria-orientation="vertical" title="Drag to resize. Double-click to reset."></div>
+    <div class="workarea" id="workarea" data-dock="right">
+      <section class="main">
+        <div class="editor-errors" id="editorErrorPanel" role="alert"></div>
+        <div class="editor" id="editorPanel">Loading...</div>
+      </section>
+      <div class="splitter splitter-response" id="responseSplitter" role="separator" title="Drag to resize. Double-click to reset."></div>
+      <section class="response" id="responseColumn" data-mode="request">
+        <div class="send-progress" aria-hidden="true"></div>
+        <div class="response-head">
+          <span class="pane-title" id="responseTitle">Response</span>
+          <span class="response-meta" id="responseMeta"></span>
+          <span class="response-head-actions">
+            <button id="copyResponseButton" class="icon-button hidden" type="button" data-icon="copy" title="Copy the response body" aria-label="Copy the response body"></button>
+            <button id="openResponseFullscreen" class="icon-button hidden" type="button" data-icon="expand" title="Open the response in a larger viewer" aria-label="Open the response in a larger viewer"></button>
+            <button id="clearResponseButton" class="icon-button" type="button" data-icon="clear" title="Clear" aria-label="Clear"></button>
+            <button id="responseDockButton" class="icon-button" type="button" title="Move the response below the request" aria-label="Move the response"></button>
+          </span>
         </div>
-        <div id="testResultsList" class="test-list"></div>
-      </div>
-      <div class="script-output">
-        <div class="response-header">Script Output</div>
-        <div class="response-text-box">
-          <div id="scriptOutputPanel">No script output yet.</div>
-          <button id="openScriptOutputFullscreen" class="inline-expand-button hidden" type="button" title="Open script output in larger editor">⛶</button>
+        <div class="tabs response-tabs" id="responseTabs" data-panels="responsePanels">
+          <button type="button" class="tab" data-tab="body">Body</button>
+          <button type="button" class="tab" data-tab="headers">Headers<span class="tab-count hidden" id="responseHeadersCount"></span></button>
+          <button type="button" class="tab" data-tab="tests">Tests<span class="tab-count hidden" id="responseTestsCount"></span></button>
+          <button type="button" class="tab" data-tab="output">Script Output<span class="tab-count hidden" id="responseOutputCount"></span></button>
         </div>
-      </div>
+        <div class="response-panels" id="responsePanels">
+          <div class="tab-panel response-body-panel" data-panel="body">
+            <div id="responsePanel"></div>
+          </div>
+          <div class="tab-panel hidden" data-panel="headers">
+            <div id="responseHeadersPanel"></div>
+          </div>
+          <div class="tab-panel hidden" data-panel="tests">
+            <div id="testsEmpty" class="pane-empty"></div>
+            <div id="testResults" class="test-results hidden">
+              <div id="testSummary" class="test-summary"></div>
+              <div id="testResultsList" class="test-list"></div>
+            </div>
+          </div>
+          <div class="tab-panel hidden script-output" data-panel="output">
+            <div class="response-text-box">
+              <div id="scriptOutputPanel"></div>
+              <button id="openScriptOutputFullscreen" class="inline-expand-button hidden" type="button" data-icon="expand" title="Open the script output in a larger viewer" aria-label="Open the script output in a larger viewer"></button>
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   </div>
+  <div class="notification-panel" id="notificationPanel" role="status"></div>
   <div id="textWorkbench" class="text-workbench hidden" aria-hidden="true">
     <div class="text-workbench-tab">
       <div class="text-workbench-header">

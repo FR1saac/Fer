@@ -47,7 +47,7 @@ describe('scripts in the panel', () => {
     assert.equal(await page.textContent('#testSummary'), '2 passed, 1 failed, 1 skipped');
     assert.match(await page.textContent('#testResultsList .test-fail .test-error'), /expected 'Ada' to equal 'Bob'/);
     assert.match(await treeDot(), /tree-status-error/, 'a failed test marks the request red');
-    assert.match(await page.textContent('#responsePanel'), /200 OK/, 'the response is still shown');
+    assert.match(await page.textContent('#responseColumn'), /200 OK/, 'the response is still shown');
   });
 
   it('all tests passing gives a green summary and a green dot', async () => {
@@ -110,12 +110,12 @@ describe('scripts in the panel', () => {
     const started = Date.now();
     await h.send();
     assert.ok(Date.now() - started < 8000);
-    assert.match(await page.textContent('#responsePanel'), /Pre script error: The script was stopped because it ran longer than 1\.5 seconds/);
+    assert.match(await page.textContent('#responseColumn'), /Pre script error: The script was stopped because it ran longer than 1\.5 seconds/);
     assert.match(await output(), /about to hang/);
 
     await h.editor('requestPre').set('');
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /200 OK/, 'sending works again right away');
+    assert.match(await page.textContent('#responseColumn'), /200 OK/, 'sending works again right away');
   });
 
   it('a script that is waiting can be cancelled', async () => {
@@ -125,15 +125,15 @@ describe('scripts in the panel', () => {
     assert.equal(await page.textContent('#sendRequestPrimary'), 'Cancel');
     await page.click('#sendRequestPrimary');
     await h.settle(500);
-    assert.equal(await page.textContent('#sendRequestPrimary'), 'Send Request');
-    assert.match(await page.textContent('#responsePanel'), /Request cancelled/);
+    assert.equal(await page.textContent('#sendRequestPrimary'), 'Send');
+    assert.match(await page.textContent('#responseColumn'), /Request cancelled/);
   });
 
   it('fer.execution.skipRequest() skips the send', async () => {
     await fresh({ url: '{{baseUrl}}/echo?skipped=1' }, { pre: 'fer.execution.skipRequest();' });
     await h.send();
     assert.equal(lastApi('/echo?skipped=1'), undefined);
-    assert.match(await page.textContent('#responsePanel'), /was not sent: the pre script called fer\.execution\.skipRequest/);
+    assert.match(await page.textContent('#responseColumn'), /was not sent: the pre script called fer\.execution\.skipRequest/);
   });
 
   it('global and collection variables are saved to their own files and work everywhere', async () => {
@@ -230,12 +230,12 @@ describe('scripts in the panel', () => {
     assert.ok(labels.includes('Status code is 200') && labels.includes('Send another request'));
 
     await h.editor('requestAfter').focus();
-    await page.selectOption('#afterSnippets', { label: 'Status code is 200' });
+    await h.reveal('afterSnippets'); await page.selectOption('#afterSnippets', { label: 'Status code is 200' });
     assert.equal(await h.editor('requestAfter').value(), "fer.test('Status code is 200', () => {\n  fer.response.to.have.status(200);\n});");
     assert.equal(await page.inputValue('#afterSnippets'), '', 'the list goes back to its title');
     assert.equal(await h.isDirty(), true);
 
-    await page.selectOption('#afterSnippets', { label: 'Response time is below 200 ms' });
+    await h.reveal('afterSnippets'); await page.selectOption('#afterSnippets', { label: 'Response time is below 200 ms' });
     assert.match(await h.editor('requestAfter').value(), /\}\);\nfer\.test\('Response time is below 200 ms'/, 'a second snippet starts on a new line');
 
     await h.send();
@@ -272,13 +272,13 @@ describe('scripts in the panel', () => {
 
     await fresh({ url: '{{baseUrl}}/me' }, { after: "console.log('cookie seen by script:', fer.cookies.get('session'));" });
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /401/);
+    assert.match(await page.textContent('#responseColumn'), /401/);
 
     await h.editor('requestUrl').set('{{baseUrl}}/login');
     await h.send();
     await h.editor('requestUrl').set('{{baseUrl}}/me');
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /200 OK/);
+    assert.match(await page.textContent('#responseColumn'), /200 OK/);
     assert.equal(lastApi('/me').headers.cookie, 'session=abc');
     assert.match(await output(), /cookie seen by script: abc/);
 
@@ -289,7 +289,7 @@ describe('scripts in the panel', () => {
     await page.click('.tree-context-item:has-text("Clear cookies")');
     await h.settle(300);
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /401/);
+    assert.match(await page.textContent('#responseColumn'), /401/);
   });
 
   it('the More menu opens the variable files', async () => {

@@ -193,7 +193,7 @@ test('async code: await at the top level, promises, timers', async () => {
       if (ticks === 3) { clearInterval(interval); print('interval done', ticks); }
     }, 5);
 
-    setTimeout(() => print('timeout fired'), 40);
+    setTimeout(() => print('timeout fired'), 300);
     const cancelled = setTimeout(() => print('must not appear'), 10);
     clearTimeout(cancelled);
 

@@ -96,7 +96,7 @@ describe('folder page', () => {
 
     assert.equal(await text('#responseTitle'), 'Run Result');
     assert.match(await text('#responsePanel'), /was not run yet/);
-    assert.equal(await page.isVisible('.script-output'), false);
+    assert.equal(await page.isVisible('#responseTabs'), false, 'a run result has no response tabs');
     const isSelected = selector => page.$eval(selector, node => node.classList.contains('selected'));
     assert.equal(await isSelected(folder('flow')), true);
     assert.equal(await isSelected(treeItem('other')), false);
@@ -153,7 +153,7 @@ describe('folder page', () => {
   it('the folder scripts run when a single request of the folder is sent, and not for requests outside', async () => {
     await h.openRequest('1-login');
     assert.equal(await text('#responseTitle'), 'Response');
-    assert.equal(await page.isVisible('.script-output'), true);
+    assert.equal(await page.isVisible('#responseTabs'), true);
     h.api.requests.length = 0;
     await h.send();
     assert.equal(h.api.requests[0].headers['x-folder'], 'flow');
@@ -210,7 +210,7 @@ describe('folder page', () => {
     await page.waitForFunction(() => document.getElementById('requestName')?.value === '4-boom', null, { timeout: 5000 });
     await h.settle(200);
     assert.equal(await text('#responseTitle'), 'Response');
-    assert.match(await text('#responsePanel .response-metric-value'), /500/);
+    assert.match(await text('#responseMeta'), /500 Internal Server Error/);
     assert.deepEqual(await page.$$eval('#testResultsList .test-mark', nodes => nodes.map(node => node.textContent)), ['FAIL']);
 
     await openPage('flow');

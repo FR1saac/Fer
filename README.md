@@ -17,7 +17,8 @@ reviewed, versioned and shared with git like the rest of your code.
 
 1. Open a folder in VS Code.
 2. Run **Fer: Open** from the Command Palette (`Ctrl+Shift+P`).
-3. Click **+ Request**, give it a name, fill in the URL and press **Send Request**.
+3. Click the **New request** button above the list, give it a name, fill in the URL and
+   press **Send**.
 
 Fer stores everything in two folders at the root of the workspace:
 
@@ -57,6 +58,12 @@ On macOS use `Cmd` instead of `Ctrl`.
 
 ### Editing
 
+A request has its method, URL, **Send** and **Save** in one bar, and tabs below it:
+*Headers*, *Body*, *Pre Script*, *After Script* and *Settings*. The response has tabs too:
+*Body*, *Headers*, *Tests* and *Script Output*. Drag the lines between the list, the request
+and the response to resize them, and use the button at the top right of the response to
+put it below the request or next to it.
+
 The URL, headers, body and both scripts are code editors:
 
 - **Colours** for JSON, JavaScript, URL query parameters, `{{variables}}` and the script
@@ -75,8 +82,9 @@ The URL, headers, body and both scripts are code editors:
 - The **expand button** in the corner of a field opens it in a large editor with the same
   features. The response body is shown in a read-only viewer with colours and folding.
 
-Right-click the request tree for *New Request*, *New Folder*, *Duplicate*, *Rename*,
-*Delete* and *Open JSON File*. Deleted requests and folders go to the trash.
+Right-click the request tree (or use the `...` button of a row) for *New Request*,
+*New Folder*, *Duplicate*, *Rename*, *Delete* and *Open JSON File*. Deleted requests and
+folders go to the trash.
 Right-clicking a folder also offers *Folder Page* and *Run Folder*, see
 [Folders: scripts and running a folder](#folders-scripts-and-running-a-folder).
 
@@ -205,7 +213,7 @@ fer.test('The user is active', () => {
 fer.environment.set('userId', fer.response.json().id);
 ```
 
-The results of `fer.test` are listed under **Tests** next to the response; a failed test
+The results of `fer.test` are listed on the **Tests** tab of the response; a failed test
 marks the request with a red dot in the tree. The **Snippets...** list above each script
 editor inserts ready-made pieces, and the editor suggests the members of `fer` as you type.
 

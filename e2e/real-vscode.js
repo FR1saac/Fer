@@ -6,7 +6,8 @@
 // debugging port. It covers the things only real VS Code can prove: that the
 // panel loads under VS Code's security policy, that keys such as Ctrl+Z,
 // Ctrl+C/V and Ctrl + behave, that VS Code itself does not zoom, and that a
-// folder page opens, saves its scripts and runs its folder.
+// folder page opens, saves its scripts and runs its folder, and that the layout
+// (tabs, resizing, the full width of the tab) works there.
 //
 //   npm run test:vscode
 //
@@ -130,7 +131,9 @@ async function check(name, action) {
     const windowZoom = () => page.evaluate(() => window.devicePixelRatio);
     const editorOf = id => `document.getElementById('${id}').nextElementSibling.CodeMirror`;
     const value = id => fer.evaluate(new Function(`return ${editorOf(id)}.getValue();`));
-    const focusEnd = id => fer.evaluate(new Function(`const cm = ${editorOf(id)}; cm.focus(); cm.execCommand('goDocEnd');`));
+    // An editor may be on a tab that is not open: show the tab first.
+    const reveal = id => fer.evaluate(elementId => window.FerPanel.revealField(elementId), id);
+    const focusEnd = id => fer.evaluate(new Function(`window.FerPanel.revealField('${id}'); const cm = ${editorOf(id)}; cm.focus(); cm.execCommand('goDocEnd');`));
     const workbenchFont = () => fer.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#textWorkbench .CodeMirror')).fontSize));
     const shot = name => page.screenshot({ path: path.join(SHOTS, `vscode-${name}.png`) });
 
@@ -140,6 +143,55 @@ async function check(name, action) {
       await shot('1-panel');
     });
 
+    await check('the panel fills the whole tab, with the list, the request and the response side by side or stacked', async () => {
+      const sizes = await fer.evaluate(() => {
+        const rect = selector => document.querySelector(selector).getBoundingClientRect();
+        return { toolbar: rect('.toolbar'), sidebar: rect('.sidebar'), main: rect('.main'), response: rect('.response'), width: window.innerWidth, height: window.innerHeight, overflow: document.documentElement.scrollWidth > window.innerWidth };
+      });
+      assert.equal(sizes.toolbar.left, 0, 'no empty strip at the left');
+      assert.equal(Math.round(sizes.toolbar.width), sizes.width, 'no empty strip at the right');
+      assert.equal(sizes.overflow, false);
+      assert.ok(sizes.sidebar.width >= 180 && sizes.main.width >= 250 && sizes.response.height >= 100 && sizes.response.width >= 250, JSON.stringify(sizes));
+    });
+
+    await check('tabs switch between the parts of a request', async () => {
+      for (const [tab, field] of [['headers', 'requestHeaders'], ['body', 'requestBody'], ['pre', 'requestPre'], ['after', 'requestAfter']]) {
+        await fer.locator(`#requestTabs .tab[data-tab="${tab}"]`).click();
+        assert.equal(await fer.locator(`#${field} + .CodeMirror`).isVisible(), true, `${tab} shows its editor`);
+      }
+      await fer.locator('#requestTabs .tab[data-tab="settings"]').click();
+      assert.equal(await fer.locator('#requestIgnoreSsl').isVisible(), true);
+      await fer.locator('#requestTabs .tab[data-tab="body"]').click();
+    });
+
+    await check('the line between the list and the request can be dragged, and the response can be moved', async () => {
+      const sidebarWidth = () => fer.evaluate(() => document.querySelector('.sidebar').getBoundingClientRect().width);
+      const before = await sidebarWidth();
+      const handle = await fer.locator('#sidebarSplitter').boundingBox();
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 30, y, { steps: 4 });
+      await page.mouse.move(x + 60, y, { steps: 4 });
+      await page.mouse.up();
+      await sleep(300);
+      const dragged = await sidebarWidth();
+      assert.ok(Math.abs(dragged - (before + 60)) <= 6, `sidebar ${before} -> ${dragged}`);
+      await fer.locator('#sidebarSplitter').dblclick();
+      await sleep(300);
+      assert.ok(Math.abs(await sidebarWidth() - before) <= 2, 'a double-click puts it back');
+
+      const dock = () => fer.evaluate(() => document.getElementById('workarea').dataset.dock);
+      const first = await dock();
+      if (!(await fer.locator('#responseDockButton').isDisabled())) {
+        await fer.locator('#responseDockButton').click();
+        assert.notEqual(await dock(), first);
+        await fer.locator('#responseDockButton').click();
+        assert.equal(await dock(), first);
+      }
+    });
+
     await check('scrollbars use Fer\'s light colours, not the dark theme\'s black', async () => {
       const color = await fer.evaluate(() => getComputedStyle(document.documentElement).scrollbarColor);
       assert.match(color, /rgb\(194, 186, 166\)/, `scrollbar-color is ${color}`);
@@ -147,12 +199,21 @@ async function check(name, action) {
 
     // Every piece of text of an editor must be inside the editor's box, not cut off.
     const textFits = id => fer.evaluate(fieldId => {
+      window.FerPanel.revealField(fieldId);
       const wrapper = document.getElementById(fieldId).nextElementSibling;
       const box = wrapper.getBoundingClientRect();
+      const scroller = wrapper.querySelector('.CodeMirror-scroll');
       const lines = Array.from(wrapper.querySelectorAll('.CodeMirror-line'));
       const first = lines[0].getBoundingClientRect();
       const last = lines[lines.length - 1].getBoundingClientRect();
-      return { height: Math.round(box.height), fits: first.top >= box.top - 0.5 && last.bottom <= box.bottom + 0.5, lines: lines.length };
+      const scrolls = scroller.scrollHeight > scroller.clientHeight + 1;
+      return {
+        height: Math.round(box.height),
+        // nothing is cut off: the last line is inside the box, or the editor scrolls to it
+        fits: first.top >= box.top - 0.5 && (last.bottom <= box.bottom + 0.5 || scrolls),
+        scrolls,
+        lines: lines.length
+      };
     }, id);
 
     await check('the request that opens by itself at start-up is drawn completely (the URL is not cut off)', async () => {
@@ -173,16 +234,18 @@ async function check(name, action) {
       assert.ok(url.fits && url.height >= 30 && url.height <= 40, `URL field: ${JSON.stringify(url)}`);
     });
 
-    await check('editors grow with their text and never cut it off', async () => {
-      const tenLines = Array.from({ length: 10 }, (_, i) => `const line${i} = ${i};`).join('\n');
-      await fer.evaluate(new Function('text', `${editorOf('requestPre')}.setValue(text);`), tenLines);
+    await check('an editor fills its tab and scrolls inside itself when the text is longer', async () => {
+      const paneHeight = () => fer.evaluate(() => document.getElementById('requestPanels').clientHeight);
+      const few = await textFits('requestPre');
+      const pane = await paneHeight();
+      assert.ok(few.fits && few.height >= 150 && few.height <= Math.max(pane, 220), `empty script in a tab of ${pane}: ${JSON.stringify(few)}`);
+      const manyLines = Array.from({ length: 300 }, (_, i) => `const line${i} = ${i};`).join('\n');
+      await fer.evaluate(new Function('text', `${editorOf('requestPre')}.setValue(text);`), manyLines);
       await sleep(300);
-      const grown = await textFits('requestPre');
-      assert.ok(grown.fits && grown.lines === 10 && grown.height > 230, `ten lines: ${JSON.stringify(grown)}`);
+      const many = await textFits('requestPre');
+      assert.ok(many.fits && many.scrolls && many.lines === 300 && many.height === few.height, `300 lines: ${JSON.stringify(many)}`);
       await fer.evaluate(new Function(`${editorOf('requestPre')}.setValue('');`));
       await sleep(200);
-      const empty = await textFits('requestPre');
-      assert.ok(empty.height < 200, `empty again: ${JSON.stringify(empty)}`);
     });
 
     await check('typing, Ctrl+Z and Ctrl+Y work in a field (VS Code handles these keys itself)', async () => {
@@ -202,7 +265,7 @@ async function check(name, action) {
     });
 
     await check('copy and paste with the keyboard work in a field', async () => {
-      await fer.evaluate(new Function(`const cm = ${editorOf('requestPre')}; cm.setValue('copy me'); cm.focus(); cm.execCommand('selectAll');`));
+      await fer.evaluate(new Function(`window.FerPanel.revealField('requestPre'); const cm = ${editorOf('requestPre')}; cm.setValue('copy me'); cm.focus(); cm.execCommand('selectAll');`));
       await page.keyboard.press('Control+c');
       await sleep(300);
       await page.keyboard.press('End');
@@ -216,7 +279,7 @@ async function check(name, action) {
     });
 
     await check('Tab indents inside a field and does not leave it', async () => {
-      await fer.evaluate(new Function(`const cm = ${editorOf('requestPre')}; cm.setValue('x'); cm.focus(); cm.setCursor({ line: 0, ch: 0 });`));
+      await fer.evaluate(new Function(`window.FerPanel.revealField('requestPre'); const cm = ${editorOf('requestPre')}; cm.setValue('x'); cm.focus(); cm.setCursor({ line: 0, ch: 0 });`));
       await page.keyboard.press('Tab');
       assert.equal(await value('requestPre'), '  x');
       await fer.evaluate(new Function(`${editorOf('requestPre')}.setValue('');`));
@@ -233,6 +296,7 @@ async function check(name, action) {
 
     let zoomBefore;
     await check('the enlarged editor shows the - 100% + buttons next to Close', async () => {
+      await reveal('openBodyFullscreen');
       await fer.locator('#openBodyFullscreen').click();
       await fer.locator('#textWorkbench').waitFor({ state: 'visible' });
       await sleep(400);
@@ -291,6 +355,7 @@ async function check(name, action) {
       await page.keyboard.press('Escape');
       await sleep(300);
       assert.equal(await fer.locator('#textWorkbench').isVisible(), false);
+      await reveal('openBodyFullscreen');
       await fer.locator('#openBodyFullscreen').click();
       await sleep(400);
       assert.equal(await workbenchFont(), 13);
@@ -357,7 +422,7 @@ async function check(name, action) {
       await fer.waitForFunction(() => document.getElementById('requestName')?.value === 'second');
       await sleep(300);
       assert.equal(await fer.locator('#responseTitle').textContent(), 'Response');
-      assert.match(await fer.locator('#responsePanel .response-metric-value >> nth=0').textContent(), /404/);
+      assert.match(await fer.locator('#responseMeta .status-pill').textContent(), /404/);
     });
 
     await check('no errors were logged by the panel', async () => {

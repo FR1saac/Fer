@@ -36,7 +36,8 @@ describe('requests, sending and the tree', () => {
     await h.close();
   });
 
-  const responseText = () => page.textContent('#responsePanel');
+  // What the response pane says: the status at the top and the body below it.
+  const responseText = async () => `${await page.textContent('#responseMeta')} ${await page.textContent('#responsePanel')}`;
   const lastApiRequest = url => h.api.requests.filter(r => r.url === url).pop();
   const contextMenu = async (selector, item) => {
     await page.click(selector, { button: 'right' });
@@ -57,7 +58,8 @@ describe('requests, sending and the tree', () => {
     const seen = lastApiRequest('/users');
     assert.equal(seen.headers['x-api-key'], 'secret-key');
     assert.match(seen.headers['user-agent'], /^Fer\//);
-    await page.click('#responseHeadersDetails summary');
+    await h.tab('responseTabs', 'headers');
+    assert.equal(await page.textContent('#responseHeadersCount'), '6');
     assert.match(await page.textContent('.response-headers-table'), /x-request-id/);
     assert.match(await page.getAttribute(`${treeItem('list-users')} .tree-status-dot`, 'class'), /tree-status-success/);
   });
@@ -83,7 +85,7 @@ describe('requests, sending and the tree', () => {
     assert.match(await responseText(), /Sending request/);
     await page.click('#sendRequestPrimary');
     await h.settle(400);
-    assert.equal(await page.textContent('#sendRequestPrimary'), 'Send Request');
+    assert.equal(await page.textContent('#sendRequestPrimary'), 'Send');
     assert.match(await responseText(), /Request cancelled/);
   });
 
@@ -93,7 +95,7 @@ describe('requests, sending and the tree', () => {
     await h.settle(300);
     await h.openRequest('create-user');
     assert.doesNotMatch(await responseText(), /Sending request/);
-    await page.waitForFunction(() => document.querySelector('#sendRequestPrimary')?.textContent === 'Send Request', null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#sendRequestPrimary')?.textContent === 'Send', null, { timeout: 10000 });
     await h.settle(200);
     assert.doesNotMatch(await responseText(), /"slow": true/, 'the slow response leaked onto another request');
     await h.openRequest('slow');
@@ -271,7 +273,7 @@ describe('an empty workspace', () => {
     assert.match(await page.textContent('#requestTree'), /No requests yet/);
     assert.match(await page.textContent('#environmentSelector'), /No environment/);
     h.env.inputAnswers.push('ping');
-    await page.click('.tree-empty .sidebar-button');
+    await page.click('.tree-empty .button');
     await h.settle(600);
     assert.equal(h.exists('.request/ping.json'), true);
     assert.equal(await page.inputValue('#requestName'), 'ping');
@@ -282,7 +284,7 @@ describe('an empty workspace', () => {
     await h.editor('requestPre').set("env.set('runtimeOnly', 'abc');");
     await h.editor('requestAfter').set("print('runtime value:', env.get('runtimeOnly'));");
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /200 OK/);
+    assert.match(await page.textContent('#responseMeta'), /200 OK/);
     assert.match(await page.textContent('#scriptOutputPanel'), /runtime value: abc/);
     assert.equal(h.exists('.environments'), false, 'no environment file is invented');
   });
@@ -351,7 +353,7 @@ describe('a narrow panel, old file shapes and drag and drop', () => {
     assert.match(await h.editor('requestAfter').value(), /legacy tests ran/);
     assert.equal(await h.editor('requestBody').value(), '{\n  "inline": "object"\n}');
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /200 OK/);
+    assert.match(await page.textContent('#responseMeta'), /200 OK/);
     assert.match(await page.textContent('#scriptOutputPanel'), /legacy tests ran/);
   });
 

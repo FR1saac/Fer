@@ -33,6 +33,7 @@ describe('text size in the enlarged editor', () => {
   const zoomLabel = async () => ((await page.isVisible('#textWorkbenchZoom')) ? page.textContent('#textWorkbenchZoom') : null);
   const forwarded = () => page.evaluate(() => window.__forwardedKeys.splice(0));
   const open = async (button = '#openBodyFullscreen') => {
+    await h.reveal(button.slice(1));
     await page.click(button);
     await h.settle(250);
   };
@@ -303,7 +304,7 @@ describe('text size in the enlarged editor', () => {
     assert.equal(await workbenchFont(), 14);
     await close();
 
-    await page.click('#openScriptOutputFullscreen');
+    await h.tab('responseTabs', 'output'); await page.click('#openScriptOutputFullscreen');
     await h.settle(250);
     assert.equal(await workbenchFont(), 13);
     await page.keyboard.press('Control+Minus');

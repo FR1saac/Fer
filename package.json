@@ -3,7 +3,7 @@
   "displayName": "Fer",
   "description": "Build, send and script HTTP requests directly from VS Code. Requests and environments live as plain JSON files in your workspace.",
   "icon": "icon.png",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "fer",
   "repository": {
     "type": "git",

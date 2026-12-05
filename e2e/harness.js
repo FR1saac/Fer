@@ -284,7 +284,7 @@ async function createHarness(options = {}) {
     window.acquireVsCodeApi = () => ({
       postMessage: message => window.__ferHostPost(message),
       getState: () => state,
-      setState: value => { state = value; }
+      setState: value => { state = value; window.__ferState = value; }
     });
     // VS Code's default webview body style.
     document.addEventListener('DOMContentLoaded', () => {
@@ -300,7 +300,13 @@ async function createHarness(options = {}) {
   await page.waitForFunction(() => document.getElementById('editorPanel')?.textContent !== 'Loading...', null, { timeout: 10000 });
 
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const settle = (ms = 300) => sleep(ms);
+  // Waits, and then until the page has drawn two more frames. Things that update on the
+  // next frame (the suggestion list, the marks on the tabs) are then really on screen,
+  // also when the browser is slow to produce a frame.
+  const settle = async (ms = 300) => {
+    await sleep(ms);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))).catch(() => {});
+  };
   const fireWatchers = () => env.watchers.forEach(watcher => watcher.handlers.forEach(handler => handler()));
 
   // ---- helpers for the code editors (CodeMirror instances sit right after their <textarea>) ----
@@ -312,6 +318,8 @@ async function createHarness(options = {}) {
     /** Focuses the editor and puts the cursor at the end (or at line/ch). */
     focus: async (line, ch) => {
       await page.evaluate(([fieldId, l, c]) => {
+        // The editor may be on a tab that is not open.
+        window.FerPanel?.revealField(fieldId);
         const cm = document.getElementById(fieldId).nextElementSibling.CodeMirror;
         cm.getWrapperElement().scrollIntoView({ block: 'center' });
         cm.focus();
@@ -319,6 +327,7 @@ async function createHarness(options = {}) {
       }, [id, line, ch]);
     },
     select: (fromLine, fromCh, toLine, toCh) => page.evaluate(([fieldId, a, b, c, d]) => {
+      window.FerPanel?.revealField(fieldId);
       const cm = document.getElementById(fieldId).nextElementSibling.CodeMirror;
       cm.focus();
       cm.setSelection({ line: a, ch: b }, { line: c, ch: d });
@@ -341,18 +350,24 @@ async function createHarness(options = {}) {
   };
   const send = async () => {
     await page.click('#sendRequestPrimary');
-    await page.waitForFunction(() => document.querySelector('#sendRequestPrimary')?.textContent === 'Send Request', null, { timeout: 10000 });
+    await page.waitForFunction(() => document.querySelector('#sendRequestPrimary')?.textContent === 'Send', null, { timeout: 10000 });
     await settle(200);
   };
   const save = async () => {
     await page.keyboard.press('Control+s');
     await settle(350);
   };
+  /** Opens a tab: tab('requestTabs', 'body'), tab('responseTabs', 'tests')... */
+  const tab = (tabsId, name) => page.evaluate(([id, tabName]) => window.FerPanel.showTab(id, tabName), [tabsId, name]);
+  /** Shows the tab that holds an element, e.g. reveal('beautifyBody'). */
+  const reveal = id => page.evaluate(elementId => window.FerPanel.revealField(elementId), id);
+  /** What the panel saved with vscode.setState (open tabs, pane sizes...). */
+  const webviewState = () => page.evaluate(() => window.__ferState || {});
   const pageErrors = () => consoleMessages.filter(message => message.startsWith('[pageerror]') || message.startsWith('[error]'));
 
   return {
     page, env, api, workspace, controller, consoleMessages, hostToWebview, webviewToHost, origin,
-    sleep, settle, fireWatchers, editor, hints, hintsOpen, isDirty, openRequest, send, save, pageErrors,
+    sleep, settle, fireWatchers, editor, hints, hintsOpen, isDirty, openRequest, send, save, pageErrors, tab, reveal, webviewState,
     shot: async name => {
       fs.mkdirSync(SHOTS, { recursive: true });
       const file = path.join(SHOTS, `${name}.png`);

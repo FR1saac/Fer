@@ -66,6 +66,304 @@ const STATUS_DOT_TITLES = {
   error: 'Last send failed (network error, 5xx status or a failed script)'
 };
 
+// ------------------------------------------------------------------- icons --
+// Small line icons, drawn on a 16x16 grid.
+const ICON_PATHS = {
+  chevron: '<path d="M6 3.5 10.5 8 6 12.5"/>',
+  folder: '<path d="M1.75 4.5c0-.55.45-1 1-1h3.1l1.4 1.5h5.95c.55 0 1 .45 1 1v6.25c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z"/>',
+  newFolder: '<path d="M1.75 4.5c0-.55.45-1 1-1h3.1l1.4 1.5h5.95c.55 0 1 .45 1 1v6.25c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z"/><path d="M8 7.25v3.5M6.25 9h3.5"/>',
+  newRequest: '<path d="M4 2.25h5l3 3v8.5H4z"/><path d="M9 2.25v3h3M8 7.75v3.5M6.25 9.5h3.5"/>',
+  file: '<path d="M4 2.25h5l3 3v8.5H4z"/><path d="M9 2.25v3h3"/>',
+  plus: '<path d="M8 3.25v9.5M3.25 8h9.5"/>',
+  search: '<circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3 3"/>',
+  more: '<circle cx="3.5" cy="8" r="1.15" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.15" fill="currentColor" stroke="none"/>',
+  send: '<path d="M2.5 8h10.5M9 4l4 4-4 4"/>',
+  play: '<path d="M4.75 3.25v9.5l8-4.75z"/>',
+  save: '<path d="M3 2.75h7.75L13 5v8.25H3z"/><path d="M5.5 2.75v3.25h4.5V2.75M5.5 13.25V9.5h5v3.75"/>',
+  copy: '<rect x="5.25" y="5.25" width="8" height="8" rx="1.25"/><path d="M10.75 5.25v-1.5c0-.55-.45-1-1-1h-6c-.55 0-1 .45-1 1v6c0 .55.45 1 1 1h1.5"/>',
+  expand: '<path d="M9.5 2.75h3.75V6.5M6.5 13.25H2.75V9.5M13.25 2.75 9 7M2.75 13.25 7 9"/>',
+  trash: '<path d="M2.75 4.25h10.5M6.25 4.25v-1.5h3.5v1.5M4.25 4.25l.6 8.1c.04.5.46.9.97.9h4.36c.5 0 .93-.4.97-.9l.6-8.1M6.75 7v3.5M9.25 7v3.5"/>',
+  clear: '<circle cx="8" cy="8" r="5.5"/><path d="m4.25 11.75 7.5-7.5"/>',
+  edit: '<path d="m2.75 13.25.6-2.9 7.3-7.3a1.1 1.1 0 0 1 1.55 0l.75.75a1.1 1.1 0 0 1 0 1.55l-7.3 7.3z"/><path d="m9.5 4.25 2.25 2.25"/>',
+  clock: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.25l2 1.25"/>',
+  weight: '<path d="M2.75 5.25 8 2.5l5.25 2.75v5.5L8 13.5l-5.25-2.75z"/><path d="M2.75 5.25 8 8l5.25-2.75M8 8v5.5"/>',
+  dockRight: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M9.75 3v10"/>',
+  dockBottom: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 9.25h12"/>',
+  code: '<path d="m5.5 5-3 3 3 3M10.5 5l3 3-3 3"/>',
+  page: '<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M2.5 6h11M6.25 6v7.5"/>',
+  check: '<path d="m3.5 8.5 3 3 6-7"/>',
+  alert: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.3v.1"/>',
+  globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.8 1.6 2.6 3.4 2.6 5.5S9.8 11.9 8 13.5C6.2 11.9 5.4 10.1 5.4 8S6.2 4.1 8 2.5z"/>',
+  variable: '<path d="M5.25 2.75c-1.4 0-1.75.9-1.75 2v1.5c0 .9-.5 1.75-1.25 1.75.75 0 1.25.85 1.25 1.75v1.5c0 1.1.35 2 1.75 2M10.75 2.75c1.4 0 1.75.9 1.75 2v1.5c0 .9.5 1.75 1.25 1.75-.75 0-1.25.85-1.25 1.75v1.5c0 1.1-.35 2-1.75 2"/>',
+  cookie: '<path d="M13.4 8.6A5.5 5.5 0 1 1 7.4 2.6a2.5 2.5 0 0 0 3 3 2.5 2.5 0 0 0 3 3z"/><path d="M6 8v.1M8.5 10.5v.1M5.75 11v.1"/>'
+};
+
+function icon(name, size = 16) {
+  const body = ICON_PATHS[name];
+  if (!body) {
+    return '';
+  }
+  return `<svg class="icon icon-${name}" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${body}</svg>`;
+}
+
+// Drawings for the "nothing here yet" states.
+const EMPTY_ART = {
+  request: '<svg class="empty-art" width="88" height="72" viewBox="0 0 88 72" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="10" y="12" width="68" height="48" rx="7"/><path d="M10 25h68"/><circle cx="18" cy="18.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="24" cy="18.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="30" cy="18.5" r="1.4" fill="currentColor" stroke="none"/><rect x="18" y="32" width="14" height="7" rx="3.5"/><path d="M37 35.5h32M18 46h40M18 52h26"/></svg>',
+  response: '<svg class="empty-art" width="88" height="72" viewBox="0 0 88 72" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 40 72 14 58 58 42 44z"/><path d="M42 44 72 14M42 44v13l7-7"/><path d="M8 54h14M12 60h8" opacity=".55"/></svg>'
+};
+
+// Icons for the parts of the page that come from the HTML shell.
+document.querySelectorAll('[data-icon]').forEach(element => {
+  element.insertAdjacentHTML('afterbegin', icon(element.dataset.icon));
+});
+
+// -------------------------------------------------------------------- tabs --
+// A row of .tab buttons switches between the [data-panel] children of the
+// element named by data-panels.
+
+function refreshEditorsIn(element) {
+  if (!element) {
+    return;
+  }
+  element.querySelectorAll('.CodeMirror').forEach(wrapper => wrapper.CodeMirror?.refresh());
+}
+
+function activateTab(tabs, name) {
+  const panels = tabs ? document.getElementById(tabs.dataset.panels) : null;
+  if (!tabs || !panels) {
+    return false;
+  }
+  const buttons = Array.from(tabs.querySelectorAll('.tab'));
+  if (!buttons.some(button => button.dataset.tab === name)) {
+    return false;
+  }
+  buttons.forEach(button => {
+    const active = button.dataset.tab === name;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  });
+  Array.from(panels.children).forEach(panel => {
+    if (panel.dataset.panel) {
+      panel.classList.toggle('hidden', panel.dataset.panel !== name);
+    }
+  });
+  tabs.dataset.active = name;
+  // An editor that was created while hidden has to measure itself once it is shown.
+  refreshEditorsIn(panels.querySelector(`[data-panel="${name}"]`));
+  return true;
+}
+
+function initTabs(tabs, initial, onChange) {
+  if (!tabs) {
+    return;
+  }
+  tabs.setAttribute('role', 'tablist');
+  tabs.querySelectorAll('.tab').forEach(button => button.setAttribute('role', 'tab'));
+  tabs.addEventListener('click', event => {
+    const button = event.target instanceof Element ? event.target.closest('.tab') : null;
+    if (!button || !tabs.contains(button)) {
+      return;
+    }
+    if (activateTab(tabs, button.dataset.tab) && onChange) {
+      onChange(button.dataset.tab);
+    }
+  });
+  tabs.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') {
+      return;
+    }
+    const buttons = Array.from(tabs.querySelectorAll('.tab'));
+    const current = buttons.indexOf(document.activeElement);
+    if (current === -1) {
+      return;
+    }
+    event.preventDefault();
+    const next = buttons[(current + (event.key === 'ArrowRight' ? 1 : buttons.length - 1)) % buttons.length];
+    next.focus();
+    next.click();
+  });
+  if (!activateTab(tabs, initial)) {
+    activateTab(tabs, tabs.querySelector('.tab')?.dataset.tab);
+  }
+}
+
+// Shows the tab that holds a field (an editor, a button...), when it is on a hidden one.
+function revealField(id) {
+  const panel = document.getElementById(id)?.closest('.tab-panel');
+  if (!panel || !panel.classList.contains('hidden') || !panel.parentElement?.id) {
+    return;
+  }
+  activateTab(document.querySelector(`.tabs[data-panels="${panel.parentElement.id}"]`), panel.dataset.panel);
+}
+
+// The tab each kind of page was left on.
+const chosenTabs = {
+  request: typeof extensionState.requestTab === 'string' ? extensionState.requestTab : null,
+  folder: typeof extensionState.folderTab === 'string' ? extensionState.folderTab : 'pre',
+  response: typeof extensionState.responseTab === 'string' ? extensionState.responseTab : 'body'
+};
+
+window.FerPanel = {
+  revealField,
+  showTab: (tabsId, name) => activateTab(document.getElementById(tabsId), name)
+};
+
+// ------------------------------------------------------------------ layout --
+// The list on the left and the response can be resized by dragging the line
+// between the panes; the response sits to the right of the request or below it.
+
+const layoutPrefs = {
+  sidebarWidth: Number(extensionState.sidebarWidth) || null,
+  responseWidth: Number(extensionState.responseWidth) || null,
+  responseHeight: Number(extensionState.responseHeight) || null,
+  dock: extensionState.responseDock === 'right' || extensionState.responseDock === 'bottom' ? extensionState.responseDock : null
+};
+
+const layoutElement = document.getElementById('layout');
+const workareaElement = document.getElementById('workarea');
+const responseDockButton = document.getElementById('responseDockButton');
+
+// Where the response is right now. A narrow panel has no room for it at the side.
+function effectiveDock() {
+  const preferred = layoutPrefs.dock || (window.innerWidth >= 1180 ? 'right' : 'bottom');
+  return preferred === 'right' && window.innerWidth < 900 ? 'bottom' : preferred;
+}
+
+function refreshVisibleEditors() {
+  requestAnimationFrame(() => {
+    document.querySelectorAll('.tab-panel:not(.hidden) .CodeMirror, .request-bar .CodeMirror').forEach(wrapper => wrapper.CodeMirror?.refresh());
+  });
+}
+
+function applyLayout() {
+  if (!layoutElement || !workareaElement) {
+    return;
+  }
+  const setSize = (element, name, value) => {
+    if (value) {
+      element.style.setProperty(name, `${Math.round(value)}px`);
+    } else {
+      element.style.removeProperty(name);
+    }
+  };
+  setSize(layoutElement, '--sidebar-w', layoutPrefs.sidebarWidth);
+  setSize(workareaElement, '--response-w', layoutPrefs.responseWidth);
+  setSize(workareaElement, '--response-h', layoutPrefs.responseHeight);
+
+  const dock = effectiveDock();
+  workareaElement.dataset.dock = dock;
+  document.getElementById('responseSplitter')?.setAttribute('aria-orientation', dock === 'right' ? 'vertical' : 'horizontal');
+  if (responseDockButton) {
+    const goesTo = dock === 'right' ? 'bottom' : 'right';
+    responseDockButton.innerHTML = icon(goesTo === 'bottom' ? 'dockBottom' : 'dockRight');
+    responseDockButton.title = goesTo === 'bottom' ? 'Move the response below the request' : 'Move the response next to the request';
+    responseDockButton.disabled = goesTo === 'right' && window.innerWidth < 900;
+  }
+  refreshVisibleEditors();
+}
+
+function clampSize(value, min, max) {
+  return Math.max(min, Math.min(Math.max(min, max), value));
+}
+
+function makeSplitter(element, onDrag, onReset) {
+  if (!element) {
+    return;
+  }
+  let dragging = false;
+  element.addEventListener('pointerdown', event => {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    dragging = true;
+    element.setPointerCapture?.(event.pointerId);
+    element.classList.add('dragging');
+    document.body.classList.add('is-resizing');
+  });
+  element.addEventListener('pointermove', event => {
+    if (dragging) {
+      onDrag(event);
+      applyLayout();
+    }
+  });
+  const stop = event => {
+    if (!dragging) {
+      return;
+    }
+    dragging = false;
+    element.releasePointerCapture?.(event.pointerId);
+    element.classList.remove('dragging');
+    document.body.classList.remove('is-resizing');
+    persistUiState();
+  };
+  element.addEventListener('pointerup', stop);
+  element.addEventListener('pointercancel', stop);
+  element.addEventListener('dblclick', () => {
+    onReset();
+    applyLayout();
+    persistUiState();
+  });
+}
+
+makeSplitter(document.getElementById('sidebarSplitter'), event => {
+  const box = layoutElement.getBoundingClientRect();
+  // the list may take what the request and the response can spare
+  layoutPrefs.sidebarWidth = clampSize(event.clientX - box.left, 180, Math.min(520, box.width - 320));
+}, () => {
+  layoutPrefs.sidebarWidth = null;
+});
+
+makeSplitter(document.getElementById('responseSplitter'), event => {
+  const box = workareaElement.getBoundingClientRect();
+  if (workareaElement.dataset.dock === 'right') {
+    layoutPrefs.responseWidth = clampSize(box.right - event.clientX, 280, box.width - 340);
+  } else {
+    layoutPrefs.responseHeight = clampSize(box.bottom - event.clientY, 110, box.height - 170);
+  }
+}, () => {
+  if (workareaElement.dataset.dock === 'right') {
+    layoutPrefs.responseWidth = null;
+  } else {
+    layoutPrefs.responseHeight = null;
+  }
+});
+
+responseDockButton?.addEventListener('click', () => {
+  layoutPrefs.dock = effectiveDock() === 'right' ? 'bottom' : 'right';
+  applyLayout();
+  persistUiState();
+});
+
+window.addEventListener('resize', applyLayout);
+
+// The height the open tab has for its editor, so the editor can fill it.
+let paneObserver = null;
+
+function watchPaneSize() {
+  const panels = editorPanel?.querySelector('.tab-panels');
+  paneObserver?.disconnect();
+  if (!panels) {
+    return;
+  }
+  const measure = () => {
+    editorPanel.style.setProperty('--pane-h', `${panels.clientHeight}px`);
+  };
+  measure();
+  if (typeof ResizeObserver === 'undefined') {
+    return;
+  }
+  let frame = 0;
+  paneObserver = new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      measure();
+      refreshEditorsIn(panels.querySelector('.tab-panel:not(.hidden)'));
+    });
+  });
+  paneObserver.observe(panels);
+}
+
 function getTreeParentPath(nodePath) {
   const parts = String(nodePath || '').split('/').slice(0, -1);
   return parts.length ? parts.join('/') : '.request';
@@ -232,9 +530,17 @@ function persistUiState() {
     selectedNodeType,
     selectedNodePath,
     headersView,
-    collapsedFolders: Array.from(collapsedFolders)
+    collapsedFolders: Array.from(collapsedFolders),
+    requestTab: chosenTabs.request,
+    folderTab: chosenTabs.folder,
+    responseTab: chosenTabs.response,
+    sidebarWidth: layoutPrefs.sidebarWidth,
+    responseWidth: layoutPrefs.responseWidth,
+    responseHeight: layoutPrefs.responseHeight,
+    responseDock: layoutPrefs.dock
   });
 }
+
 
 function selectNode(type, path) {
   selectedNodeType = type;
@@ -337,8 +643,8 @@ function renderTree(nodes) {
 
     const createButton = document.createElement('button');
     createButton.type = 'button';
-    createButton.className = 'sidebar-button';
-    createButton.textContent = '+ New Request';
+    createButton.className = 'button button-primary button-small';
+    createButton.innerHTML = `${icon('plus')}<span class="button-label">New Request</span>`;
     createButton.addEventListener('click', event => {
       event.stopPropagation();
       vscode.postMessage({ command: 'createRequestInFolder', payload: '.request' });
@@ -353,7 +659,7 @@ function renderTree(nodes) {
     const folderCollapsed = !forceExpand && collapsedFolders.has(node.relativePath);
     const row = document.createElement('div');
     row.className = `tree-row ${node.type}`;
-    row.style.paddingLeft = `${indent * 14}px`;
+    row.style.setProperty('--tree-indent', `${indent * 14}px`);
 
     const item = document.createElement('button');
     item.className = `tree-item ${node.type}`;
@@ -373,14 +679,20 @@ function renderTree(nodes) {
     if (node.type === 'folder') {
       const toggleButton = document.createElement('button');
       toggleButton.type = 'button';
-      toggleButton.className = 'tree-toggle';
-      toggleButton.textContent = folderCollapsed ? '▸' : '▾';
+      toggleButton.className = `tree-toggle${folderCollapsed ? ' collapsed' : ''}`;
+      toggleButton.innerHTML = icon('chevron', 14);
+      toggleButton.setAttribute('aria-label', folderCollapsed ? 'Open the folder' : 'Close the folder');
       toggleButton.addEventListener('click', event => {
         event.stopPropagation();
         toggleFolder(node.relativePath);
         renderTree(nodes);
       });
       row.appendChild(toggleButton);
+
+      const folderIcon = document.createElement('span');
+      folderIcon.className = 'tree-folder-icon';
+      folderIcon.innerHTML = icon('folder');
+      item.appendChild(folderIcon);
     }
 
     const body = document.createElement('span');
@@ -495,6 +807,20 @@ function renderTree(nodes) {
     }
 
     row.appendChild(item);
+
+    // The same menu as a right-click, for people who do not think of right-clicking.
+    const moreButton = document.createElement('button');
+    moreButton.type = 'button';
+    moreButton.className = 'tree-more';
+    moreButton.innerHTML = icon('more');
+    moreButton.title = node.type === 'folder' ? 'Folder actions' : 'Request actions';
+    moreButton.setAttribute('aria-label', moreButton.title);
+    moreButton.addEventListener('click', event => {
+      const box = moreButton.getBoundingClientRect();
+      openTreeContextMenu(event, node.type, node.relativePath, { x: box.left, y: box.bottom + 4 });
+    });
+    row.appendChild(moreButton);
+
     requestTree.appendChild(row);
 
     if (node.children && !folderCollapsed) {
@@ -504,6 +830,7 @@ function renderTree(nodes) {
 
   displayNodes.forEach(node => renderNode(node));
 }
+
 
 function renderTargetFolder(path) {
   targetFolderPath = path || '.request';
@@ -537,27 +864,38 @@ function buildRequestFromEditor() {
   };
 }
 
+function setButtonLabel(button, text) {
+  const label = button.querySelector('.button-label');
+  if (label) {
+    label.textContent = text;
+  } else {
+    button.textContent = text;
+  }
+}
+
 function setSendingState(isSending) {
   isSendingRequest = isSending;
   if (!isSending) {
     pendingSendPath = null;
   }
+  document.body.classList.toggle('is-sending', isSending);
 
   // While a request is in flight the button turns into "Cancel".
   const sendButton = document.getElementById('sendRequestPrimary');
   if (sendButton) {
     sendButton.classList.toggle('is-loading', isSending);
-    sendButton.textContent = isSending ? 'Cancel' : 'Send Request';
+    setButtonLabel(sendButton, isSending ? 'Cancel' : 'Send');
     sendButton.title = isSending ? 'Cancel the request that is in flight' : 'Send the request (Ctrl+Enter)';
   }
 
   const runButton = document.getElementById('runFolderPrimary');
   if (runButton) {
     runButton.classList.toggle('is-loading', isSending);
-    runButton.textContent = isSending ? 'Cancel' : 'Run Folder';
+    setButtonLabel(runButton, isSending ? 'Cancel' : 'Run Folder');
     runButton.title = isSending ? 'Stop what is being sent' : 'Send every request in this folder (Ctrl+Enter)';
   }
 }
+
 
 // The code editors of the open request, by the id of their <textarea>.
 const EDITOR_FIELDS = {
@@ -584,6 +922,95 @@ function destroyFieldEditors() {
   headerTable = null;
 }
 
+// Pieces shared by the request page and the folder page.
+function editorTextarea(id, value, extraClass = '') {
+  // A browser drops one newline right after <textarea>, so each textarea starts
+  // with one that can be dropped.
+  return `<textarea id="${id}" class="code-editor ${extraClass}" spellcheck="false">\n${escapeHtml(value)}</textarea>`;
+}
+
+// A drop-down of ready-made script pieces; picking one inserts it at the cursor.
+function snippetSelectMarkup(id, phase) {
+  const snippets = window.FerEditors?.snippets?.[phase] || [];
+  if (!snippets.length) {
+    return '';
+  }
+  const options = snippets.map((snippet, index) => `<option value="${index}">${escapeHtml(snippet.label)}</option>`).join('');
+  return `<select id="${id}" class="snippet-select" title="Insert a ready-made piece of script at the cursor" aria-label="Insert a snippet"><option value="">Snippets...</option>${options}</select>`;
+}
+
+function expandButtonMarkup(id, label) {
+  return `<button type="button" class="inline-expand-button" id="${id}" title="Open ${label} in a larger editor" aria-label="Open ${label} in a larger editor">${icon('expand', 14)}</button>`;
+}
+
+function wireSnippetSelect(selectId, fieldId, phase) {
+  const select = document.getElementById(selectId);
+  select?.addEventListener('change', () => {
+    const snippet = window.FerEditors?.snippets?.[phase]?.[Number(select.value)];
+    select.value = '';
+    if (snippet && fieldEditors[fieldId]) {
+      window.FerEditors.insertSnippet(fieldEditors[fieldId], snippet.code);
+    }
+  });
+}
+
+function renderEmptyEditor() {
+  editorPanel.innerHTML = `
+    <div class="empty-state">
+      ${EMPTY_ART.request}
+      <div class="empty-title">Nothing is open</div>
+      <div class="empty-text">Select a request to start editing.</div>
+      <button type="button" class="button button-primary" id="emptyNewRequest">${icon('plus')}<span class="button-label">New Request</span></button>
+    </div>`;
+  document.getElementById('emptyNewRequest')?.addEventListener('click', () => {
+    vscode.postMessage({ command: 'createRequestInFolder', payload: targetFolderPath });
+  });
+}
+
+// The folders a request sits in, as "auth / admin".
+function requestCrumbs(relativePath) {
+  return String(relativePath || '').split('/').slice(1, -1).join(' / ');
+}
+
+function updateMethodColour() {
+  const select = document.getElementById('requestMethod');
+  if (select) {
+    select.className = `method-select method-${String(select.value || 'get').toLowerCase()}`;
+  }
+}
+
+// Small marks on the tabs: how many headers there are, and which parts have text.
+function updateTabBadges() {
+  const setDot = (id, on) => {
+    const dot = document.getElementById(id);
+    if (dot && dot.classList.contains('hidden') === on) {
+      dot.classList.toggle('hidden', !on);
+    }
+  };
+  if (activeFolder) {
+    setDot('tabDotFolderPre', !!fieldValue('folderPre').trim());
+    setDot('tabDotFolderAfter', !!fieldValue('folderAfter').trim());
+    return;
+  }
+  if (!activeRequest) {
+    return;
+  }
+  const headersCount = document.getElementById('tabCountHeaders');
+  if (headersCount) {
+    const parsed = parseHeadersInput(fieldValue('requestHeaders'));
+    const count = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.keys(parsed).length : 0;
+    if (headersCount.textContent !== String(count)) {
+      headersCount.textContent = String(count);
+    }
+    if (headersCount.classList.contains('hidden') !== (count === 0)) {
+      headersCount.classList.toggle('hidden', count === 0);
+    }
+  }
+  setDot('tabDotBody', !!fieldValue('requestBody').trim());
+  setDot('tabDotPre', !!fieldValue('requestPre').trim());
+  setDot('tabDotAfter', !!fieldValue('requestAfter').trim());
+}
+
 function renderRequest(request) {
   if (!editorPanel) return;
   activeRequest = request;
@@ -591,7 +1018,7 @@ function renderRequest(request) {
   hideEnvTooltip();
 
   if (!request) {
-    editorPanel.textContent = 'Select a request to start editing.';
+    renderEmptyEditor();
     lastSavedEditorState = null;
     setSaveButtonDirty(false);
     clearErrors();
@@ -602,95 +1029,103 @@ function renderRequest(request) {
 
   const saved = editorStateFromRequest(request);
   const methodOptions = REQUEST_METHODS.map(method => `<option value="${method}" ${saved.method === method ? 'selected' : ''}>${method}</option>`).join('');
-  // A browser drops one newline right after <textarea>, so each textarea starts
-  // with one that can be dropped.
-  const textarea = (id, value, extraClass = '') => `<textarea id="${id}" class="code-editor ${extraClass}" spellcheck="false">\n${escapeHtml(value)}</textarea>`;
-  // A drop-down of ready-made script pieces; picking one inserts it at the cursor.
-  const snippetSelect = (id, phase) => {
-    const snippets = window.FerEditors?.snippets?.[phase] || [];
-    if (!snippets.length) {
-      return '';
-    }
-    const options = snippets.map((snippet, index) => `<option value="${index}">${escapeHtml(snippet.label)}</option>`).join('');
-    return `<select id="${id}" class="snippet-select" title="Insert a ready-made piece of script at the cursor" aria-label="Insert a snippet"><option value="">Snippets...</option>${options}</select>`;
-  };
-  const expandButton = (id, label) => `<button type="button" class="inline-expand-button" id="${id}" title="Open ${label} in a larger editor">⛶</button>`;
+  const crumbs = requestCrumbs(request.relativePath);
 
   editorPanel.innerHTML = `
-    <section class="editor-section">
-      <div class="section-header section-header-with-button">
-        <span>Request</span>
-        <div class="section-header-actions">
-          <button id="saveRequestPrimary" type="button" class="save-button save-button-inline" title="Save the request (Ctrl+S)">Save</button>
-          <button id="sendRequestPrimary" type="button" class="save-button send-button-inline" title="Send the request (Ctrl+Enter)">Send Request</button>
+    <div class="page request-page">
+      <div class="page-head">
+        <div class="page-title-row">
+          ${crumbs ? `<span class="crumbs" title="${escapeHtml(crumbs)}">${escapeHtml(crumbs)} /</span>` : ''}
+          <input id="requestName" class="title-input" spellcheck="false" autocomplete="off" aria-label="Request name" title="The name of the request. Press Enter to save it." value="${escapeHtml(saved.name)}" />
+        </div>
+        <div class="request-bar">
+          <select id="requestMethod" class="method-select" aria-label="Method">${methodOptions}</select>
+          <div class="code-field code-field-single-line url-field">${editorTextarea('requestUrl', saved.url, 'code-editor-single-line')}</div>
+          <button id="sendRequestPrimary" type="button" class="button button-primary send-button" title="Send the request (Ctrl+Enter)">${icon('send')}<span class="button-label">Send</span></button>
+          <button id="saveRequestPrimary" type="button" class="button save-button" title="Save the request (Ctrl+S)">${icon('save')}<span class="button-label">Save</span></button>
+        </div>
+        <div class="tabs" id="requestTabs" data-panels="requestPanels">
+          <button type="button" class="tab" data-tab="headers">Headers<span class="tab-count hidden" id="tabCountHeaders"></span></button>
+          <button type="button" class="tab" data-tab="body">Body<span class="tab-dot hidden" id="tabDotBody"></span></button>
+          <button type="button" class="tab" data-tab="pre">Pre Script<span class="tab-dot hidden" id="tabDotPre"></span></button>
+          <button type="button" class="tab" data-tab="after">After Script<span class="tab-dot hidden" id="tabDotAfter"></span></button>
+          <button type="button" class="tab" data-tab="settings">Settings</button>
         </div>
       </div>
-      <div class="request-field"><label for="requestName">Name</label><input id="requestName" spellcheck="false" autocomplete="off" value="${escapeHtml(saved.name)}" /></div>
-      <div class="request-field"><label for="requestMethod">Method</label><select id="requestMethod">${methodOptions}</select></div>
-      <div class="request-field">
-        <label>URL</label>
-        <div class="code-field code-field-single-line">${textarea('requestUrl', saved.url, 'code-editor-single-line')}</div>
-      </div>
-      <div class="request-field request-code-field">
-        <div class="field-label-with-action">
-          <label>Headers</label>
-          <span class="field-actions">
-            <span class="view-toggle" role="group" aria-label="Headers view">
-              <button type="button" class="view-toggle-button" id="headersViewTable" title="Edit headers as a list of names and values">Table</button>
-              <button type="button" class="view-toggle-button" id="headersViewJson" title="Edit headers as JSON">JSON</button>
+      <div class="tab-panels" id="requestPanels">
+        <div class="tab-panel request-field" data-panel="headers">
+          <div class="panel-toolbar">
+            <span class="panel-hint">Sent with the request. <code>{{variables}}</code> work in names and values.</span>
+            <span class="field-actions">
+              <span class="view-toggle" role="group" aria-label="Headers view">
+                <button type="button" class="view-toggle-button" id="headersViewTable" title="Edit headers as a list of names and values">Table</button>
+                <button type="button" class="view-toggle-button" id="headersViewJson" title="Edit headers as JSON">JSON</button>
+              </span>
+              <button type="button" class="field-action" id="beautifyHeaders" title="Format the JSON (Shift+Alt+F)">Beautify</button>
             </span>
-            <button type="button" class="field-action" id="beautifyHeaders" title="Format the JSON (Shift+Alt+F)">Beautify</button>
-          </span>
+          </div>
+          <div id="headersTable" class="header-table hidden"></div>
+          <div id="headersJson" class="code-field">
+            ${editorTextarea('requestHeaders', saved.headers, 'code-editor-compact with-expand')}
+            ${expandButtonMarkup('openHeadersFullscreen', 'headers')}
+          </div>
+          <div class="field-status hidden" id="requestHeadersStatus" role="status"></div>
         </div>
-        <div id="headersTable" class="header-table hidden"></div>
-        <div id="headersJson" class="code-field">
-          ${textarea('requestHeaders', saved.headers, 'code-editor-compact with-expand')}
-          ${expandButton('openHeadersFullscreen', 'headers')}
+        <div class="tab-panel request-code-field" data-panel="body">
+          <div class="panel-toolbar">
+            <span class="panel-hint">JSON, a GraphQL query or plain text.</span>
+            <span class="field-actions">
+              <button type="button" class="field-action" id="beautifyBody" title="Format JSON or GraphQL (Shift+Alt+F)">Beautify</button>
+            </span>
+          </div>
+          <div class="code-field">
+            ${editorTextarea('requestBody', saved.body, 'with-expand')}
+            ${expandButtonMarkup('openBodyFullscreen', 'body')}
+          </div>
+          <div class="field-status hidden" id="requestBodyStatus" role="status"></div>
         </div>
-        <div class="field-status hidden" id="requestHeadersStatus" role="status"></div>
-      </div>
-      <div class="request-field request-code-field">
-        <div class="field-label-with-action">
-          <label>Body</label>
-          <span class="field-actions">
-            <button type="button" class="field-action" id="beautifyBody" title="Format JSON or GraphQL (Shift+Alt+F)">Beautify</button>
-          </span>
+        <div class="tab-panel request-code-field" data-panel="pre">
+          <div class="panel-toolbar">
+            <span class="panel-hint">Runs before the request is sent.</span>
+            <span class="field-actions">${snippetSelectMarkup('preSnippets', 'pre')}</span>
+          </div>
+          <div class="code-field">
+            ${editorTextarea('requestPre', saved.pre, 'script-editor with-expand')}
+            ${expandButtonMarkup('openPreFullscreen', 'pre script')}
+          </div>
         </div>
-        <div class="code-field">
-          ${textarea('requestBody', saved.body, 'with-expand')}
-          ${expandButton('openBodyFullscreen', 'body')}
+        <div class="tab-panel request-code-field" data-panel="after">
+          <div class="panel-toolbar">
+            <span class="panel-hint">Runs when the response arrived. Put your tests here.</span>
+            <span class="field-actions">${snippetSelectMarkup('afterSnippets', 'after')}</span>
+          </div>
+          <div class="code-field">
+            ${editorTextarea('requestAfter', saved.after, 'script-editor with-expand')}
+            ${expandButtonMarkup('openAfterFullscreen', 'after script')}
+          </div>
         </div>
-        <div class="field-status hidden" id="requestBodyStatus" role="status"></div>
-      </div>
-      <label class="inline-toggle"><input id="requestIgnoreSsl" type="checkbox" ${saved.ignoreSsl ? 'checked' : ''} /> Ignore SSL for this request</label>
-    </section>
-    <section class="editor-section">
-      <div class="section-header section-header-with-button">
-        <span>Pre Script</span>
-        ${snippetSelect('preSnippets', 'pre')}
-      </div>
-      <div class="request-code-field">
-        <div class="code-field">
-          ${textarea('requestPre', saved.pre, 'script-editor with-expand')}
-          ${expandButton('openPreFullscreen', 'pre script')}
-        </div>
-      </div>
-    </section>
-    <section class="editor-section">
-      <div class="section-header section-header-with-button">
-        <span>After Script</span>
-        ${snippetSelect('afterSnippets', 'after')}
-      </div>
-      <div class="request-code-field">
-        <div class="code-field">
-          ${textarea('requestAfter', saved.after, 'script-editor with-expand')}
-          ${expandButton('openAfterFullscreen', 'after script')}
+        <div class="tab-panel settings-panel" data-panel="settings">
+          <label class="setting-row" for="requestIgnoreSsl">
+            <input id="requestIgnoreSsl" class="switch" type="checkbox" ${saved.ignoreSsl ? 'checked' : ''} />
+            <span class="setting-text">
+              <span class="setting-title">Ignore SSL for this request</span>
+              <span class="setting-note">Skips the certificate check, for servers with a self-signed certificate.</span>
+            </span>
+          </label>
+          <div class="setting-row">
+            <span class="setting-text">
+              <span class="setting-title">Request file</span>
+              <span class="setting-note setting-path">${escapeHtml(request.relativePath || '')}</span>
+            </span>
+            <button type="button" class="button button-small" id="openRequestJson" title="Open the JSON file of this request in the editor">${icon('code')}<span class="button-label">Open JSON File</span></button>
+          </div>
         </div>
       </div>
-    </section>
+    </div>
   `;
 
   setSendingState(isSendingRequest);
+  updateMethodColour();
 
   // Plain controls
   ['#requestName', '#requestMethod', '#requestIgnoreSsl'].forEach(selector => {
@@ -699,10 +1134,16 @@ function renderRequest(request) {
     const eventName = control.tagName === 'SELECT' || control.type === 'checkbox' ? 'change' : 'input';
     control.addEventListener(eventName, updateUnsavedState);
   });
+  document.getElementById('requestMethod')?.addEventListener('change', updateMethodColour);
   document.getElementById('requestName')?.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       saveRequest();
+    }
+  });
+  document.getElementById('openRequestJson')?.addEventListener('click', () => {
+    if (activeRequest?.relativePath) {
+      vscode.postMessage({ command: 'openRequestFile', payload: activeRequest.relativePath });
     }
   });
 
@@ -754,16 +1195,8 @@ function renderRequest(request) {
   document.getElementById('headersViewJson')?.addEventListener('click', () => setHeadersView('json', true));
   setHeadersView(headersView, false);
 
-  [['preSnippets', 'requestPre', 'pre'], ['afterSnippets', 'requestAfter', 'after']].forEach(([selectId, fieldId, phase]) => {
-    const select = document.getElementById(selectId);
-    select?.addEventListener('change', () => {
-      const snippet = window.FerEditors?.snippets?.[phase]?.[Number(select.value)];
-      select.value = '';
-      if (snippet && fieldEditors[fieldId]) {
-        window.FerEditors.insertSnippet(fieldEditors[fieldId], snippet.code);
-      }
-    });
-  });
+  wireSnippetSelect('preSnippets', 'requestPre', 'pre');
+  wireSnippetSelect('afterSnippets', 'requestAfter', 'after');
 
   document.getElementById('beautifyHeaders')?.addEventListener('click', () => beautifyJsonField('requestHeaders'));
   document.getElementById('beautifyBody')?.addEventListener('click', () => beautifyJsonField('requestBody'));
@@ -774,9 +1207,22 @@ function renderRequest(request) {
   document.getElementById('sendRequestPrimary')?.addEventListener('click', sendRequestFromEditor);
   document.getElementById('saveRequestPrimary')?.addEventListener('click', () => saveRequest());
 
+  // Start on the tab that was used last. The very first time: the body when the
+  // request has one, otherwise the headers.
+  const firstTab = chosenTabs.request
+    || (saved.body.trim() || ['POST', 'PUT', 'PATCH'].includes(saved.method) ? 'body' : 'headers');
+  watchPaneSize();
+  initTabs(document.getElementById('requestTabs'), firstTab, name => {
+    chosenTabs.request = name;
+    persistUiState();
+  });
+
   lastSavedEditorState = readEditorState();
   updateUnsavedState();
+  // a page that just opened shows its marks right away
+  updateTabBadges();
 }
+
 
 // Which headers view is on screen. It can differ from the preferred one
 // (headersView) when the JSON is not valid and the table cannot show it.
@@ -996,9 +1442,26 @@ function isEditorDirty() {
   return JSON.stringify(currentEditorState) !== JSON.stringify(lastSavedEditorState);
 }
 
+// The marks on the tabs follow the text, but typing must never wait for them:
+// they are brought up to date once per frame, not once per keystroke.
+let tabBadgesScheduled = false;
+
+function scheduleTabBadges() {
+  if (tabBadgesScheduled) {
+    return;
+  }
+  tabBadgesScheduled = true;
+  requestAnimationFrame(() => {
+    tabBadgesScheduled = false;
+    updateTabBadges();
+  });
+}
+
 function updateUnsavedState() {
   setSaveButtonDirty(isEditorDirty());
+  scheduleTabBadges();
 }
+
 
 function renderErrors(errors) {
   const errorPanel = document.getElementById('editorErrorPanel');
@@ -1037,13 +1500,48 @@ function clearNotification() {
   notificationPanel.style.display = 'none';
 }
 
-function clearResponse() {
-  if (!responsePanel) return;
-  renderedResponse = null;
-  responsePanel.textContent = 'No response yet.';
+// The small number next to a tab name ("Headers 7", "Tests 2/3").
+function setTabCount(id, text, bad = false) {
+  const element = document.getElementById(id);
+  if (!element) {
+    return;
+  }
+  element.textContent = text || '';
+  element.classList.toggle('hidden', !text);
+  element.classList.toggle('tab-count-bad', !!text && bad);
+}
+
+// A friendly note for a pane that has nothing to show yet. `text` may contain HTML.
+function paneEmptyMarkup(title, text = '', art = '') {
+  return `<div class="pane-empty">${art}<div class="pane-empty-title">${escapeHtml(title)}</div>${text ? `<div class="pane-empty-text">${text}</div>` : ''}</div>`;
+}
+
+// Everything around the body that belongs to one response: status, headers, buttons.
+function resetResponseChrome() {
+  const meta = document.getElementById('responseMeta');
+  if (meta) {
+    meta.innerHTML = '';
+  }
+  const headersPanel = document.getElementById('responseHeadersPanel');
+  if (headersPanel) {
+    headersPanel.innerHTML = paneEmptyMarkup('No headers yet.', 'The headers of the response show up here.');
+  }
+  setTabCount('responseHeadersCount', '');
   openResponseFullscreenButton?.classList.add('hidden');
   copyResponseButton?.classList.add('hidden');
 }
+
+function clearResponse() {
+  if (!responsePanel) return;
+  renderedResponse = null;
+  resetResponseChrome();
+  responsePanel.innerHTML = paneEmptyMarkup(
+    'No response yet.',
+    'Press <kbd>Send</kbd> or <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to send the request.',
+    EMPTY_ART.response
+  );
+}
+
 
 function highlightEnvVariables(text) {
   return escapeHtml(String(text || '')).replace(/\{\{([^}]+)\}\}/g, (fullMatch, rawName) => {
@@ -1179,7 +1677,6 @@ function getActiveResponsePayload() {
 // or null. Used to skip re-renders that would reset the scroll position.
 const RESPONSE_LOADING = { loading: true };
 let renderedResponse = null;
-let responseHeadersOpen = false;
 const MAX_RENDERED_BODY_CHARS = 500000;
 
 function formatBytes(bytes) {
@@ -1197,8 +1694,7 @@ function formatDuration(milliseconds) {
 function renderResponseLoading() {
   if (!responsePanel) return;
   renderedResponse = RESPONSE_LOADING;
-  openResponseFullscreenButton?.classList.add('hidden');
-  copyResponseButton?.classList.add('hidden');
+  resetResponseChrome();
   responsePanel.innerHTML = `
     <div class="response-loading">
       <span class="response-loading-spinner" aria-hidden="true"></span>
@@ -1206,6 +1702,7 @@ function renderResponseLoading() {
     </div>
   `;
 }
+
 
 // Shows the right thing for the open request: the loading state while its send
 // is in flight, otherwise its last response (if any).
@@ -1282,29 +1779,45 @@ function renderScriptOutput(scriptOutput) {
   openScriptOutputFullscreenButton?.classList.remove('hidden');
   const lines = logs.flatMap(entry => String(entry).split('\n'));
   scriptOutputPanel.innerHTML = `<pre class="script-output-logs">${lines.map(line => `<span class="${scriptLogLineClass(line)}">${highlightEnvVariables(line)}</span>`).join('\n')}</pre>`;
+  setTabCount('responseOutputCount', String(lines.length), lines.some(line => scriptLogLineClass(line) === 'script-line-error'));
 }
+
 
 function clearScriptOutput() {
   if (!scriptOutputPanel) return;
-  scriptOutputPanel.textContent = 'No script output yet.';
+  scriptOutputPanel.innerHTML = paneEmptyMarkup(
+    'No script output yet.',
+    'What your scripts write with <code>console.log(...)</code> shows up here.'
+  );
   openScriptOutputFullscreenButton?.classList.add('hidden');
+  setTabCount('responseOutputCount', '');
   renderTestResults([]);
 }
+
 
 // The results of fer.test(...): one row per test, with the reason when it failed.
 function renderTestResults(tests) {
   const container = document.getElementById('testResults');
   const list = document.getElementById('testResultsList');
   const summary = document.getElementById('testSummary');
+  const empty = document.getElementById('testsEmpty');
   if (!container || !list || !summary) {
     return;
   }
 
   const results = Array.isArray(tests) ? tests : [];
   container.classList.toggle('hidden', results.length === 0);
+  empty?.classList.toggle('hidden', results.length > 0);
   if (!results.length) {
     list.innerHTML = '';
     summary.textContent = '';
+    if (empty) {
+      empty.innerHTML = paneEmptyMarkup(
+        'No tests yet.',
+        'Write <code>fer.test(...)</code> in the After Script to check the response.'
+      );
+    }
+    setTabCount('responseTestsCount', '');
     return;
   }
 
@@ -1316,6 +1829,7 @@ function renderTestResults(tests) {
   if (skipped) parts.push(`${skipped} skipped`);
   summary.textContent = parts.join(', ');
   summary.className = `test-summary ${failed ? 'test-summary-failed' : 'test-summary-passed'}`;
+  setTabCount('responseTestsCount', `${passed}/${passed + failed}`, failed > 0);
 
   list.innerHTML = results.map(test => {
     const state = test.skipped ? 'skip' : test.passed ? 'pass' : 'fail';
@@ -1324,6 +1838,7 @@ function renderTestResults(tests) {
     return `<div class="test-row test-${state}"><span class="test-mark">${label}</span><span class="test-name">${escapeHtml(test.name)}</span>${error}</div>`;
   }).join('');
 }
+
 
 function tokenizeGraphql(source) {
   const text = String(source);
@@ -1949,63 +2464,58 @@ function renderResponsePayload(payload) {
 
   const statusCode = Number(payload.status || 0);
   const failed = payload.failed === true || statusCode === 0;
-  const statusClass = failed || statusCode >= 400
-    ? 'response-status-error'
-    : statusCode >= 200 && statusCode < 400
-      ? 'response-status-success'
-      : 'response-status-neutral';
+  const statusClass = failed || statusCode >= 500
+    ? 'status-error'
+    : statusCode >= 400
+      ? 'status-warning'
+      : statusCode >= 200
+        ? 'status-success'
+        : 'status-neutral';
   const statusLabel = failed ? 'Not sent' : `${statusCode}${payload.statusText ? ` ${payload.statusText}` : ''}`;
 
+  // Status, time and size sit in the header of the pane, whatever tab is open.
+  const meta = document.getElementById('responseMeta');
+  if (meta) {
+    meta.innerHTML = `<span class="status-pill ${statusClass}" title="Status"><span class="status-pill-dot"></span><span class="response-metric-value">${escapeHtml(statusLabel)}</span></span>`
+      + (failed
+        ? ''
+        : `<span class="meta-chip" title="How long the request took">${icon('clock', 13)}<span>${escapeHtml(formatDuration(payload.timeMs))}</span></span>`
+          + `<span class="meta-chip" title="Size of the body">${icon('weight', 13)}<span>${escapeHtml(formatBytes(payload.size))}</span></span>`);
+  }
+
   const headerEntries = Object.entries(payload.headers || {});
-  const headersMarkup = headerEntries.length
-    ? `
-    <details class="response-headers-wrap" id="responseHeadersDetails" ${responseHeadersOpen ? 'open' : ''}>
-      <summary>Headers (${headerEntries.length})</summary>
-      <table class="response-headers-table">
-        ${headerEntries.map(([name, value]) => `<tr><th>${escapeHtml(name)}</th><td>${escapeHtml(value)}</td></tr>`).join('')}
-      </table>
-    </details>`
-    : '';
+  const headersPanel = document.getElementById('responseHeadersPanel');
+  if (headersPanel) {
+    headersPanel.innerHTML = headerEntries.length
+      ? `<table class="response-headers-table"><tbody>${headerEntries.map(([name, value]) => `<tr><th>${escapeHtml(name)}</th><td>${escapeHtml(value)}</td></tr>`).join('')}</tbody></table>`
+      : paneEmptyMarkup('No headers.', failed ? 'There was no response.' : 'The response came without headers.');
+  }
+  setTabCount('responseHeadersCount', headerEntries.length ? String(headerEntries.length) : '');
 
   const formatted = formatResponseBody(payload.body ?? '');
   const truncated = formatted.text.length > MAX_RENDERED_BODY_CHARS;
   const visibleBody = truncated ? formatted.text.slice(0, MAX_RENDERED_BODY_CHARS) : formatted.text;
   // Failures are short messages; real bodies get a read-only code viewer.
   const useViewer = !failed && !!visibleBody && editorsAvailable();
-  const bodyMarkup = !visibleBody
-    ? '<div class="response-body-empty">The response has no body.</div>'
-    : useViewer
-      ? '<div class="response-body-viewer"><textarea id="responseBodyViewer" readonly></textarea></div>'
-      : `<pre class="response-body-pre">${highlightEnvVariables(visibleBody)}</pre>`;
+  let bodyMarkup;
+  if (failed) {
+    bodyMarkup = `<div class="response-error">${icon('alert', 18)}<div class="response-error-text"><div class="response-error-title">There is no response</div><pre class="response-body-pre">${highlightEnvVariables(visibleBody)}</pre></div></div>`;
+  } else if (!visibleBody) {
+    bodyMarkup = `<div class="response-body-empty">${paneEmptyMarkup('The response has no body.')}</div>`;
+  } else if (useViewer) {
+    bodyMarkup = '<div class="response-body-viewer"><textarea id="responseBodyViewer" readonly></textarea></div>';
+  } else {
+    bodyMarkup = `<pre class="response-body-pre">${highlightEnvVariables(visibleBody)}</pre>`;
+  }
   const truncatedNote = truncated
     ? `<div class="response-body-note">Showing the first ${MAX_RENDERED_BODY_CHARS.toLocaleString()} characters. Use Copy to get the full body.</div>`
     : '';
 
   renderScriptOutput(payload.scriptOutput);
   renderTestResults(payload.tests);
-  openResponseFullscreenButton?.classList.toggle('hidden', !visibleBody);
-  copyResponseButton?.classList.toggle('hidden', !visibleBody);
-  responsePanel.innerHTML = `
-    <div class="response-metrics">
-      <div class="response-metric ${statusClass}">
-        <span class="response-metric-label">Status</span>
-        <span class="response-metric-value">${escapeHtml(statusLabel)}</span>
-      </div>
-      <div class="response-metric">
-        <span class="response-metric-label">Time</span>
-        <span class="response-metric-value">${failed ? '-' : escapeHtml(formatDuration(payload.timeMs))}</span>
-      </div>
-      <div class="response-metric">
-        <span class="response-metric-label">Size</span>
-        <span class="response-metric-value">${failed ? '-' : escapeHtml(formatBytes(payload.size))}</span>
-      </div>
-    </div>${headersMarkup}
-    <div class="response-body-wrap">
-      <div class="response-body-title">${failed ? 'Details' : 'Body'}</div>
-      ${bodyMarkup}
-      ${truncatedNote}
-    </div>
-  `;
+  openResponseFullscreenButton?.classList.toggle('hidden', failed || !visibleBody);
+  copyResponseButton?.classList.toggle('hidden', failed || !visibleBody);
+  responsePanel.innerHTML = `<div class="response-body-wrap${useViewer ? ' response-body-wrap-viewer' : ''}">${bodyMarkup}${truncatedNote}</div>`;
 
   const viewerElement = document.getElementById('responseBodyViewer');
   if (viewerElement) {
@@ -2014,10 +2524,12 @@ function renderResponsePayload(payload) {
     window.FerEditors.create(viewerElement, formatted.isJson ? 'json' : 'text', { readOnly: true, viewportMargin: 30 });
   }
 
-  document.getElementById('responseHeadersDetails')?.addEventListener('toggle', event => {
-    responseHeadersOpen = event.target.open === true;
-  });
+  // A request that got no response has nothing on the other tabs worth starting with.
+  if (failed && !activeFolder) {
+    activateTab(document.getElementById('responseTabs'), 'body');
+  }
 }
+
 
 // ------------------------------------------------------------ folder page --
 // A folder has a page of its own: its pre and after scripts, which run for
@@ -2131,7 +2643,13 @@ function updateFolderHeader() {
   const location = document.getElementById('folderLocation');
   const count = document.getElementById('folderCount');
   if (name) name.textContent = activeFolder.name;
-  if (location) location.textContent = folderDisplayPath(activeFolder);
+  if (location) {
+    // A folder at the top level would only repeat its own name here.
+    const where = folderDisplayPath(activeFolder);
+    location.textContent = where;
+    location.classList.toggle('hidden', where === activeFolder.name);
+    location.nextElementSibling?.classList.toggle('hidden', where === activeFolder.name);
+  }
   if (count) count.textContent = describeRequestCount(Number(activeFolder.requestCount) || 0);
 }
 
@@ -2159,67 +2677,65 @@ function renderFolderPage(folder) {
   activeFolder = folder;
 
   const saved = folderStateFromFolder(folder);
-  const textarea = (id, value) => `<textarea id="${id}" class="code-editor script-editor with-expand" spellcheck="false">\n${escapeHtml(value)}</textarea>`;
-  const snippetSelect = (id, phase) => {
-    const snippets = window.FerEditors?.snippets?.[phase] || [];
-    if (!snippets.length) {
-      return '';
-    }
-    const options = snippets.map((snippet, index) => `<option value="${index}">${escapeHtml(snippet.label)}</option>`).join('');
-    return `<select id="${id}" class="snippet-select" title="Insert a ready-made piece of script at the cursor" aria-label="Insert a snippet"><option value="">Snippets...</option>${options}</select>`;
-  };
-  const expandButton = (id, label) => `<button type="button" class="inline-expand-button" id="${id}" title="Open ${label} in a larger editor">⛶</button>`;
 
   editorPanel.innerHTML = `
-    <section class="editor-section folder-page" id="folderPage">
-      <div class="section-header section-header-with-button">
-        <span>Folder</span>
-        <div class="section-header-actions">
-          <button id="saveFolderPrimary" type="button" class="save-button save-button-inline" title="Save the folder scripts (Ctrl+S)">Save</button>
-          <button id="runFolderPrimary" type="button" class="save-button send-button-inline" title="Send every request in this folder (Ctrl+Enter)">Run Folder</button>
+    <div class="page folder-page" id="folderPage">
+      <div class="page-head">
+        <div class="page-title-row">
+          <span class="page-icon">${icon('folder', 20)}</span>
+          <span class="folder-name" id="folderName"></span>
+          <span class="folder-facts"><span id="folderLocation"></span><span class="folder-facts-separator">·</span><span id="folderCount"></span></span>
+        </div>
+        <div class="request-bar folder-bar">
+          <label class="run-option" for="folderIterations">Run it<input id="folderIterations" class="folder-iterations" type="number" min="1" max="100" step="1" value="${folderRunSettings.iterations}" />time(s)</label>
+          <label class="run-option"><input id="folderStopOnFailure" class="checkbox" type="checkbox" ${folderRunSettings.stopOnFailure ? 'checked' : ''} />Stop at the first failure</label>
+          <span class="bar-spacer"></span>
+          <button id="runFolderPrimary" type="button" class="button button-primary send-button" title="Send every request in this folder (Ctrl+Enter)">${icon('play')}<span class="button-label">Run Folder</span></button>
+          <button id="saveFolderPrimary" type="button" class="button save-button" title="Save the folder scripts (Ctrl+S)">${icon('save')}<span class="button-label">Save</span></button>
+        </div>
+        <div class="tabs" id="folderTabs" data-panels="folderPanels">
+          <button type="button" class="tab" data-tab="pre">Folder Pre Script<span class="tab-dot hidden" id="tabDotFolderPre"></span></button>
+          <button type="button" class="tab" data-tab="after">Folder After Script<span class="tab-dot hidden" id="tabDotFolderAfter"></span></button>
+          <button type="button" class="tab" data-tab="about">How It Works</button>
         </div>
       </div>
-      <div class="folder-summary">
-        <div class="folder-name" id="folderName"></div>
-        <div class="folder-facts"><span id="folderLocation"></span><span class="folder-facts-separator">·</span><span id="folderCount"></span></div>
-      </div>
-      <div class="folder-run-options">
-        <label class="inline-toggle" for="folderIterations">Run it
-          <input id="folderIterations" class="folder-iterations" type="number" min="1" max="100" step="1" value="${folderRunSettings.iterations}" />
-          time(s)</label>
-        <label class="inline-toggle"><input id="folderStopOnFailure" type="checkbox" ${folderRunSettings.stopOnFailure ? 'checked' : ''} /> Stop at the first failure</label>
-      </div>
-      <div class="folder-hint">
-        Run Folder sends the requests of this folder one after another, in the order of the list on the left, sub-folders included.
-        The two scripts below belong to the folder: they run for every request inside it, also when you send one of them on its own.
-      </div>
-    </section>
-    <section class="editor-section">
-      <div class="section-header section-header-with-button">
-        <span>Folder Pre Script</span>
-        ${snippetSelect('folderPreSnippets', 'pre')}
-      </div>
-      <div class="section-note">Runs before each request in this folder, ahead of the request's own pre script.</div>
-      <div class="request-code-field">
-        <div class="code-field">
-          ${textarea('folderPre', saved.pre)}
-          ${expandButton('openFolderPreFullscreen', 'the folder pre script')}
+      <div class="tab-panels" id="folderPanels">
+        <div class="tab-panel request-code-field" data-panel="pre">
+          <div class="panel-toolbar">
+            <span class="panel-hint">Runs before each request in this folder, ahead of the request's own pre script.</span>
+            <span class="field-actions">${snippetSelectMarkup('folderPreSnippets', 'pre')}</span>
+          </div>
+          <div class="code-field">
+            ${editorTextarea('folderPre', saved.pre, 'script-editor with-expand')}
+            ${expandButtonMarkup('openFolderPreFullscreen', 'the folder pre script')}
+          </div>
+        </div>
+        <div class="tab-panel request-code-field" data-panel="after">
+          <div class="panel-toolbar">
+            <span class="panel-hint">Runs after each request in this folder answered, ahead of the request's own after script.</span>
+            <span class="field-actions">${snippetSelectMarkup('folderAfterSnippets', 'after')}</span>
+          </div>
+          <div class="code-field">
+            ${editorTextarea('folderAfter', saved.after, 'script-editor with-expand')}
+            ${expandButtonMarkup('openFolderAfterFullscreen', 'the folder after script')}
+          </div>
+        </div>
+        <div class="tab-panel about-panel" data-panel="about">
+          <div class="about-item">
+            <span class="about-icon">${icon('play')}</span>
+            <div><div class="about-title">Run Folder</div><div class="about-text">Sends the requests of this folder one after another, in the order of the list on the left, sub-folders included. The result of every request appears in Run Result.</div></div>
+          </div>
+          <div class="about-item">
+            <span class="about-icon">${icon('code')}</span>
+            <div><div class="about-title">Folder scripts</div><div class="about-text">The two scripts belong to the folder: they run for every request inside it, also when you send one of them on its own. An outer folder runs first, then an inner folder, then the request's own script.</div></div>
+          </div>
+          <div class="about-item">
+            <span class="about-icon">${icon('variable')}</span>
+            <div><div class="about-title">While a folder runs</div><div class="about-text">Values set with <code>fer.variables.set(...)</code> stay available to the requests that follow. <code>fer.execution.setNextRequest('name')</code> continues with another request, and <code>fer.execution.setNextRequest(null)</code> ends the run.</div></div>
+          </div>
         </div>
       </div>
-    </section>
-    <section class="editor-section">
-      <div class="section-header section-header-with-button">
-        <span>Folder After Script</span>
-        ${snippetSelect('folderAfterSnippets', 'after')}
-      </div>
-      <div class="section-note">Runs after each request in this folder answered, ahead of the request's own after script.</div>
-      <div class="request-code-field">
-        <div class="code-field">
-          ${textarea('folderAfter', saved.after)}
-          ${expandButton('openFolderAfterFullscreen', 'the folder after script')}
-        </div>
-      </div>
-    </section>
+    </div>
   `;
 
   updateFolderHeader();
@@ -2245,16 +2761,8 @@ function renderFolderPage(folder) {
     });
   }
 
-  [['folderPreSnippets', 'folderPre', 'pre'], ['folderAfterSnippets', 'folderAfter', 'after']].forEach(([selectId, fieldId, phase]) => {
-    const select = document.getElementById(selectId);
-    select?.addEventListener('change', () => {
-      const snippet = window.FerEditors?.snippets?.[phase]?.[Number(select.value)];
-      select.value = '';
-      if (snippet && fieldEditors[fieldId]) {
-        window.FerEditors.insertSnippet(fieldEditors[fieldId], snippet.code);
-      }
-    });
-  });
+  wireSnippetSelect('folderPreSnippets', 'folderPre', 'pre');
+  wireSnippetSelect('folderAfterSnippets', 'folderAfter', 'after');
 
   document.getElementById('openFolderPreFullscreen')?.addEventListener('click', () => openRequestFieldWorkbench('folderPre', 'Folder Pre Script'));
   document.getElementById('openFolderAfterFullscreen')?.addEventListener('click', () => openRequestFieldWorkbench('folderAfter', 'Folder After Script'));
@@ -2263,9 +2771,17 @@ function renderFolderPage(folder) {
   document.getElementById('folderIterations')?.addEventListener('change', readFolderRunOptions);
   document.getElementById('folderStopOnFailure')?.addEventListener('change', readFolderRunOptions);
 
+  watchPaneSize();
+  initTabs(document.getElementById('folderTabs'), chosenTabs.folder, name => {
+    chosenTabs.folder = name;
+    persistUiState();
+  });
+
   lastSavedFolderState = readFolderState();
   updateUnsavedState();
+  updateTabBadges();
 }
+
 
 // The right-hand column shows a response for a request and a run result for a folder.
 function setResponseMode(mode) {
@@ -2282,7 +2798,11 @@ function setResponseMode(mode) {
   // Whatever was on screen belongs to the other mode.
   renderedResponse = null;
   renderedRunFolder = null;
+  resetResponseChrome();
+  // A run result has no tabs: it is shown where a response shows its body.
+  activateTab(document.getElementById('responseTabs'), mode === 'folder' ? 'body' : chosenTabs.response);
 }
+
 
 function leaveFolderPage() {
   activeFolder = null;
@@ -2776,10 +3296,22 @@ function showTreeContextMenu(x, y, items) {
 
   treeContextMenu.innerHTML = '';
   for (const item of items) {
+    if (item.separator) {
+      const line = document.createElement('div');
+      line.className = 'tree-context-separator';
+      line.setAttribute('role', 'separator');
+      treeContextMenu.appendChild(line);
+      continue;
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.className = `tree-context-item${item.danger ? ' danger' : ''}`;
-    button.textContent = item.label;
+    button.setAttribute('role', 'menuitem');
+    const mark = document.createElement('span');
+    mark.className = 'tree-context-icon';
+    mark.innerHTML = icon(item.icon);
+    // The label is plain text right inside the button.
+    button.append(mark, document.createTextNode(item.label));
     button.addEventListener('click', () => {
       closeTreeContextMenu();
       item.action();
@@ -2795,22 +3327,26 @@ function showTreeContextMenu(x, y, items) {
   treeContextMenu.style.top = `${top}px`;
 }
 
+
 function getRequestParentFolder(requestPath) {
   const parts = String(requestPath || '').split('/').slice(0, -1);
   return parts.length ? parts.join('/') : '.request';
 }
 
-function openTreeContextMenu(event, nodeType, nodePath) {
+// `position` places the menu somewhere else than at the mouse (the "..." button of a row).
+function openTreeContextMenu(event, nodeType, nodePath, position) {
   event.preventDefault();
   event.stopPropagation();
 
   const scopeType = nodeType || 'root';
   const scopePath = nodePath || '.request';
   const folderTarget = scopeType === 'request' ? getRequestParentFolder(scopePath) : scopePath;
+  const separator = { separator: true };
 
   const items = [];
   items.push({
     label: 'New Request',
+    icon: 'newRequest',
     action: () => {
       flushUnsavedEdits();
       vscode.postMessage({ command: 'createRequestInFolder', payload: folderTarget });
@@ -2818,6 +3354,7 @@ function openTreeContextMenu(event, nodeType, nodePath) {
   });
   items.push({
     label: 'New Folder',
+    icon: 'newFolder',
     action: () => {
       vscode.postMessage({ command: 'createFolderInFolder', payload: folderTarget });
     }
@@ -2826,12 +3363,15 @@ function openTreeContextMenu(event, nodeType, nodePath) {
   if (scopeType === 'folder' || scopeType === 'root') {
     const isRoot = scopeType === 'root' || scopePath === '.request';
     const pagePath = isRoot ? '.request' : scopePath;
+    items.push(separator);
     items.push({
       label: isRoot ? 'Page of All Requests' : 'Folder Page',
+      icon: 'page',
       action: () => openFolderPage(pagePath)
     });
     items.push({
       label: isRoot ? 'Run All Requests' : 'Run Folder',
+      icon: 'play',
       action: () => {
         runFolderWhenOpened = pagePath;
         openFolderPage(pagePath);
@@ -2840,8 +3380,10 @@ function openTreeContextMenu(event, nodeType, nodePath) {
   }
 
   if (scopeType === 'folder' && scopePath !== '.request') {
+    items.push(separator);
     items.push({
       label: 'Duplicate Folder',
+      icon: 'copy',
       action: () => {
         // The open request may be inside the folder: save it first so the copy has the latest text.
         flushUnsavedEdits();
@@ -2850,13 +3392,16 @@ function openTreeContextMenu(event, nodeType, nodePath) {
     });
     items.push({
       label: 'Rename Folder',
+      icon: 'edit',
       action: () => {
         flushUnsavedEdits();
         vscode.postMessage({ command: 'renameFolderAtPath', payload: scopePath });
       }
     });
+    items.push(separator);
     items.push({
       label: 'Delete Folder',
+      icon: 'trash',
       danger: true,
       action: () => {
         vscode.postMessage({ command: 'deleteFolder', payload: scopePath });
@@ -2865,8 +3410,10 @@ function openTreeContextMenu(event, nodeType, nodePath) {
   }
 
   if (scopeType === 'request') {
+    items.push(separator);
     items.push({
       label: 'Duplicate Request',
+      icon: 'copy',
       action: () => {
         flushUnsavedEdits();
         vscode.postMessage({ command: 'duplicateRequestAtPath', payload: scopePath });
@@ -2874,6 +3421,7 @@ function openTreeContextMenu(event, nodeType, nodePath) {
     });
     items.push({
       label: 'Rename Request',
+      icon: 'edit',
       action: () => {
         // Renaming the open request is done through its Name field so unsaved
         // edits and the rename can never get out of sync.
@@ -2885,12 +3433,15 @@ function openTreeContextMenu(event, nodeType, nodePath) {
     });
     items.push({
       label: 'Open JSON File',
+      icon: 'code',
       action: () => {
         vscode.postMessage({ command: 'openRequestFile', payload: scopePath });
       }
     });
+    items.push(separator);
     items.push({
       label: 'Delete Request',
+      icon: 'trash',
       danger: true,
       action: () => {
         vscode.postMessage({ command: 'deleteRequestAtPath', payload: scopePath });
@@ -2898,8 +3449,10 @@ function openTreeContextMenu(event, nodeType, nodePath) {
     });
   }
 
-  showTreeContextMenu(event.clientX, event.clientY, items);
+  const point = position || { x: event.clientX, y: event.clientY };
+  showTreeContextMenu(point.x, point.y, items);
 }
+
 
 requestSearch?.addEventListener('input', () => {
   treeSearchQuery = requestSearch.value;
@@ -3047,9 +3600,10 @@ document.getElementById('variablesMenuButton')?.addEventListener('click', event 
   event.stopPropagation();
   const rect = event.currentTarget.getBoundingClientRect();
   showTreeContextMenu(rect.left, rect.bottom + 4, [
-    { label: 'Collection variables (all requests)', action: () => vscode.postMessage({ command: 'openCollectionVariablesFile' }) },
-    { label: 'Global variables (all environments)', action: () => vscode.postMessage({ command: 'openGlobalsFile' }) },
-    { label: 'Clear cookies', danger: true, action: () => vscode.postMessage({ command: 'clearCookies' }) }
+    { label: 'Collection variables (all requests)', icon: 'variable', action: () => vscode.postMessage({ command: 'openCollectionVariablesFile' }) },
+    { label: 'Global variables (all environments)', icon: 'globe', action: () => vscode.postMessage({ command: 'openGlobalsFile' }) },
+    { separator: true },
+    { label: 'Clear cookies', icon: 'cookie', danger: true, action: () => vscode.postMessage({ command: 'clearCookies' }) }
   ]);
 });
 
@@ -3132,6 +3686,11 @@ window.FerEditors?.configure({
   hideTooltip: hideEnvTooltip
 });
 
+initTabs(document.getElementById('responseTabs'), chosenTabs.response, name => {
+  chosenTabs.response = name;
+  persistUiState();
+});
+applyLayout();
 clearResponse();
 clearScriptOutput();
 

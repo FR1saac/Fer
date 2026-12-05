@@ -43,7 +43,7 @@ describe('sending DELETE requests', () => {
     assert.equal(seen.headers.authorization, 'Bearer tok-1');
     assert.equal(seen.body, '');
     assert.equal(seen.headers['content-length'], undefined, 'no body, so no length is claimed');
-    assert.match(await page.textContent('#responsePanel'), /200 OK/);
+    assert.match(await page.textContent('#responseColumn'), /200 OK/);
 
     // It was saved as a DELETE and shows as one in the tree.
     assert.equal(h.readJson('.request/remove-user.json').request.method, 'DELETE');
@@ -60,19 +60,19 @@ describe('sending DELETE requests', () => {
     assert.deepEqual(JSON.parse(seen.body), { ids: [1, 2, 3], by: '7' });
     assert.equal(seen.headers['content-length'], String(Buffer.byteLength(seen.body)));
     assert.equal(seen.headers['content-type'], 'application/json');
-    assert.match(await page.textContent('#responsePanel'), /200 OK/);
+    assert.match(await page.textContent('#responseColumn'), /200 OK/);
   });
 
   it('DELETE answers are shown properly: 204 without a body, and 404', async () => {
     await h.freshRequest('remove-empty', { method: 'DELETE', url: '{{baseUrl}}/empty' });
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /204 No Content/);
-    assert.match(await page.textContent('#responsePanel'), /The response has no body/);
+    assert.match(await page.textContent('#responseColumn'), /204 No Content/);
+    assert.match(await page.textContent('#responseColumn'), /The response has no body/);
     assert.match(await page.getAttribute('.tree-item.request:has(.tree-label:text-is("remove-empty")) .tree-status-dot', 'class'), /tree-status-success/);
 
     await h.editor('requestUrl').set('{{baseUrl}}/missing');
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /404 Not Found/);
+    assert.match(await page.textContent('#responseColumn'), /404 Not Found/);
     assert.match(await page.getAttribute('.tree-item.request:has(.tree-label:text-is("remove-empty")) .tree-status-dot', 'class'), /tree-status-warning/);
   });
 
@@ -186,11 +186,11 @@ describe('deleting requests and folders from the tree', () => {
   it('deleting a request with a response on screen clears that response', async () => {
     await h.openRequest('three');
     await h.send();
-    assert.match(await page.textContent('#responsePanel'), /200 OK/);
+    assert.match(await page.textContent('#responseColumn'), /200 OK/);
     await menu(item('three'), 'Delete Request');
     assert.equal(h.exists('.request/three.json'), false);
     assert.notEqual(await page.inputValue('#requestName'), 'three');
-    assert.doesNotMatch(await page.textContent('#responsePanel'), /200 OK/, 'the other request does not show the deleted one\'s response');
+    assert.doesNotMatch(await page.textContent('#responseColumn'), /200 OK/, 'the other request does not show the deleted one\'s response');
   });
 
   it('deleting a folder removes everything in it, including the open request', async () => {
@@ -213,7 +213,7 @@ describe('deleting requests and folders from the tree', () => {
     assert.equal(await page.isVisible('#testResults'), false);
 
     h.env.inputAnswers.push('fresh-start');
-    await page.click('.tree-empty .sidebar-button');
+    await page.click('.tree-empty .button');
     await h.settle(600);
     assert.equal(await page.inputValue('#requestName'), 'fresh-start');
   });

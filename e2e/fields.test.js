@@ -255,7 +255,7 @@ describe('editing comfort', () => {
       const before = h.api.requests.length;
       await page.keyboard.type(`127.0.0.1:${h.api.port}/users?a=1`);
       await page.keyboard.press('Enter');
-      await page.waitForSelector('.response-metrics', { timeout: 8000 });
+      await page.waitForSelector('#responseMeta .status-pill', { timeout: 8000 });
       await h.settle(250);
       assert.equal(await url.value(), `127.0.0.1:${h.api.port}/users?a=1`);
       assert.equal(h.api.requests.length, before + 1);
@@ -462,7 +462,7 @@ describe('editing comfort', () => {
       await fresh();
       const headers = h.editor('requestHeaders');
       await headers.set('{"b":"2","a":"1"}');
-      await page.click('#beautifyHeaders');
+      await h.reveal('beautifyHeaders'); await page.click('#beautifyHeaders');
       assert.equal(await headers.value(), '{\n  "b": "2",\n  "a": "1"\n}');
       assert.equal(await headers.hasFocus(), true);
       await page.keyboard.press('Control+z');
@@ -477,7 +477,7 @@ describe('editing comfort', () => {
     it('Beautify explains why broken JSON cannot be formatted', async () => {
       await fresh();
       await h.editor('requestHeaders').set('{"a": 1,}');
-      await page.click('#beautifyHeaders');
+      await h.reveal('beautifyHeaders'); await page.click('#beautifyHeaders');
       assert.match(await page.textContent('#editorErrorPanel'), /Headers is not valid JSON \(line 1: Remove this comma/);
       assert.equal(await h.editor('requestHeaders').value(), '{"a": 1,}', 'the text is left alone');
     });
@@ -488,7 +488,7 @@ describe('editing comfort', () => {
       await h.save();
       assert.equal(h.readJson(currentFile()).request.headers, '{ "a": ');
       await h.send();
-      assert.match(await page.textContent('#responsePanel'), /Headers must be a valid JSON object/);
+      assert.match(await page.textContent('#responseColumn'), /Headers must be a valid JSON object/);
       assert.equal(await h.editor('requestHeaders').value(), '{ "a": ');
     });
   });
@@ -498,7 +498,7 @@ describe('editing comfort', () => {
 
     it('shows the headers as rows and writes edits back to the JSON', async () => {
       await fresh({ headers: { Accept: 'application/json', 'x-api-key': '{{apiKey}}' } });
-      await page.click('#headersViewTable');
+      await h.reveal('headersViewTable'); await page.click('#headersViewTable');
       assert.equal(await page.isVisible('#headersTable'), true);
       assert.equal(await page.isVisible('#headersJson'), false);
       assert.deepEqual(await rows(), [['Accept', 'application/json'], ['x-api-key', '{{apiKey}}'], ['', '']]);
@@ -524,7 +524,7 @@ describe('editing comfort', () => {
 
     it('typing in a row keeps the focus in that row', async () => {
       await fresh({ headers: {} });
-      await page.click('#headersViewTable');
+      await h.reveal('headersViewTable'); await page.click('#headersViewTable');
       await page.click('#headersTable .header-row:nth-child(1) .header-name');
       await page.keyboard.type('X-Trace');
       await page.keyboard.press('Tab');
@@ -536,7 +536,7 @@ describe('editing comfort', () => {
     it('the chosen view is remembered for the next request', async () => {
       await fresh({ headers: { A: '1' } });
       assert.equal(await page.isVisible('#headersTable'), true, 'table view was chosen in the previous tests');
-      await page.click('#headersViewJson');
+      await h.reveal('headersViewJson'); await page.click('#headersViewJson');
       assert.equal(await page.isVisible('#headersJson'), true);
       await fresh({ headers: { B: '2' } });
       assert.equal(await page.isVisible('#headersJson'), true);
@@ -546,7 +546,7 @@ describe('editing comfort', () => {
     it('the table is refused while the JSON is broken', async () => {
       await fresh();
       await h.editor('requestHeaders').set('{ "a": ');
-      await page.click('#headersViewTable');
+      await h.reveal('headersViewTable'); await page.click('#headersViewTable');
       assert.equal(await page.isVisible('#headersJson'), true);
       assert.match(await page.textContent('#notificationPanel'), /not valid JSON yet/);
       await page.click('#notificationPanel');
@@ -554,10 +554,10 @@ describe('editing comfort', () => {
 
     it('switching back to JSON shows what the table produced, and sending uses it', async () => {
       await fresh({ url: '{{baseUrl}}/echo', headers: {} });
-      await page.click('#headersViewTable');
+      await h.reveal('headersViewTable'); await page.click('#headersViewTable');
       await page.fill('#headersTable .header-row:nth-child(1) .header-name', 'X-From-Table');
       await page.fill('#headersTable .header-row:nth-child(1) .header-value', '{{apiKey}}');
-      await page.click('#headersViewJson');
+      await h.reveal('headersViewJson'); await page.click('#headersViewJson');
       assert.equal(await h.editor('requestHeaders').value(), '{\n  "X-From-Table": "{{apiKey}}"\n}');
       await h.send();
       assert.equal(h.api.requests[h.api.requests.length - 1].headers['x-from-table'], 'secret-key');
@@ -618,10 +618,10 @@ describe('editing comfort', () => {
       await fresh();
       const body = h.editor('requestBody');
       await body.set('{"a":1,"b":{"c":[1,2]}}');
-      await page.click('#beautifyBody');
+      await h.reveal('beautifyBody'); await page.click('#beautifyBody');
       assert.equal(await body.value(), '{\n  "a": 1,\n  "b": {\n    "c": [\n      1,\n      2\n    ]\n  }\n}');
       await body.set('query { users(limit: 2) { id name } }');
-      await page.click('#beautifyBody');
+      await h.reveal('beautifyBody'); await page.click('#beautifyBody');
       assert.equal(await body.value(), 'query {\n  users(limit: 2) {\n    id\n    name\n  }\n}');
     });
 
@@ -676,7 +676,8 @@ describe('editing comfort', () => {
       assert.equal((await body.value()).length, big.length + 3);
       assert.ok(elapsed < 3000, `typing 3 characters took ${elapsed} ms`);
       const box = await page.locator('#requestBody + .CodeMirror').boundingBox();
-      assert.ok(box.height <= 950 * 0.7 + 20, `the editor scrolls inside itself (height ${box.height})`);
+      const pane = await page.locator('#requestPanels').boundingBox();
+      assert.ok(box.height <= pane.height, `the editor stays inside its tab and scrolls inside itself (height ${box.height}, tab ${pane.height})`);
     });
 
     it('line breaks and leading blank lines survive save and reopen', async () => {
@@ -826,7 +827,7 @@ describe('editing comfort', () => {
       await page.keyboard.press('Enter');
       await page.keyboard.type("print('total', response.json().total, env.get('typed'));");
       await page.keyboard.press('Control+Enter');
-      await page.waitForSelector('.response-metrics', { timeout: 8000 });
+      await page.waitForSelector('#responseMeta .status-pill', { timeout: 8000 });
       await h.settle(300);
       const output = await page.textContent('#scriptOutputPanel');
       assert.match(output, /status ok - OK/);
@@ -848,7 +849,7 @@ describe('editing comfort', () => {
   describe('enlarged editor', () => {
     it('opens with the same text and colours, applies edits on Escape and returns the focus', async () => {
       await fresh({ body: '{\n  "a": 1\n}' });
-      await page.click('#openBodyFullscreen');
+      await h.reveal('openBodyFullscreen'); await page.click('#openBodyFullscreen');
       await h.settle(250);
       assert.equal(await page.isVisible('#textWorkbench'), true);
       assert.equal(await page.textContent('#textWorkbenchTitle'), 'Request Body');
@@ -876,6 +877,7 @@ describe('editing comfort', () => {
     it('closing without changes does not mark the request as changed', async () => {
       await fresh({ body: '{"a": 1}' }, { pre: 'let x;' });
       for (const button of ['#openBodyFullscreen', '#openHeadersFullscreen', '#openPreFullscreen', '#openAfterFullscreen']) {
+        await h.reveal(button.slice(1));
         await page.click(button);
         await h.settle(200);
         await page.keyboard.press('Escape');
@@ -887,7 +889,7 @@ describe('editing comfort', () => {
 
     it('Escape closes an open suggestion list first, then the editor', async () => {
       await fresh({}, { pre: '' });
-      await page.click('#openPreFullscreen');
+      await h.reveal('openPreFullscreen'); await page.click('#openPreFullscreen');
       await h.settle(250);
       await page.keyboard.type('env.');
       await h.settle(200);
@@ -904,7 +906,7 @@ describe('editing comfort', () => {
 
     it('has Beautify and JSON checking for headers and body, but not for scripts', async () => {
       await fresh({ headers: { b: '2', a: '1' } });
-      await page.click('#openHeadersFullscreen');
+      await h.reveal('openHeadersFullscreen'); await page.click('#openHeadersFullscreen');
       await h.settle(250);
       assert.equal(await page.isVisible('#textWorkbenchBeautify'), true);
       const workbench = h.editor('textWorkbenchEditor');
@@ -917,7 +919,7 @@ describe('editing comfort', () => {
       await page.click('#textWorkbenchClose');
       assert.equal(await h.editor('requestHeaders').value(), '{\n  "x": "1"\n}');
 
-      await page.click('#openPreFullscreen');
+      await h.reveal('openPreFullscreen'); await page.click('#openPreFullscreen');
       await h.settle(250);
       assert.equal(await page.isVisible('#textWorkbenchBeautify'), false);
       await page.keyboard.press('Escape');
@@ -925,7 +927,7 @@ describe('editing comfort', () => {
 
     it('Ctrl+S in the large editor saves to disk', async () => {
       await fresh({}, { after: '' });
-      await page.click('#openAfterFullscreen');
+      await h.reveal('openAfterFullscreen'); await page.click('#openAfterFullscreen');
       await h.settle(250);
       await page.keyboard.type('print(1);');
       await h.save();
@@ -936,7 +938,7 @@ describe('editing comfort', () => {
 
     it('Tab, undo and suggestions work inside it', async () => {
       await fresh({ body: '' });
-      await page.click('#openBodyFullscreen');
+      await h.reveal('openBodyFullscreen'); await page.click('#openBodyFullscreen');
       await h.settle(250);
       const workbench = h.editor('textWorkbenchEditor');
       await page.keyboard.press('Tab');
@@ -1052,9 +1054,9 @@ describe('editing comfort', () => {
       assert.equal(await h.isDirty(), true);
       await page.selectOption('#requestMethod', 'GET');
       assert.equal(await h.isDirty(), false);
-      await page.check('#requestIgnoreSsl');
+      await h.reveal('requestIgnoreSsl'); await page.check('#requestIgnoreSsl');
       assert.equal(await h.isDirty(), true);
-      await page.uncheck('#requestIgnoreSsl');
+      await h.reveal('requestIgnoreSsl'); await page.uncheck('#requestIgnoreSsl');
       assert.equal(await h.isDirty(), false);
     });
 
@@ -1087,7 +1089,12 @@ describe('editing comfort', () => {
 
     it('switching the environment re-colours variables in all fields', async () => {
       await fresh({ url: '{{baseUrl}}/{{apiKey}}', body: '{"k": "{{apiKey}}"}' }, { pre: "print('{{apiKey}}');" });
-      const missing = () => page.evaluate(() => document.querySelectorAll('#editorPanel .cm-fer-var-missing').length);
+      // An editor paints when its tab is shown, so every tab with a variable is visited before counting.
+      const missing = async () => {
+        await h.tab('requestTabs', 'pre');
+        await h.tab('requestTabs', 'body');
+        return page.evaluate(() => document.querySelectorAll('#editorPanel .cm-fer-var-missing').length);
+      };
       assert.equal(await missing(), 0);
       await page.selectOption('#environmentSelector', 'other');
       await h.settle(300);

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.5.0
+
+A new look. The colours and the paper style stay; the layout is rebuilt around how the panel
+is used.
+
+### Changed
+
+- **Request bar**: method, URL, **Send** and **Save** sit in one row at the top of a request,
+  with the request name above it as an editable title. The method is coloured.
+- **Tabs** instead of one long page: *Headers*, *Body*, *Pre Script*, *After Script* and
+  *Settings*. A tab shows how many headers there are and which parts have text. The editor of
+  the open tab fills the pane and scrolls inside itself.
+- **Response**: status, time and size are always visible at the top; *Body*, *Headers*,
+  *Tests* and *Script Output* are tabs, with counts (failed tests turn the count red). The
+  body viewer uses all the room of the pane.
+- **Resizable panes**: drag the line between the list, the request and the response
+  (double-click to reset). A button in the response moves it below the request or next to
+  it. Sizes and the open tabs are remembered.
+- **Request list**: folder and chevron icons, tidier rows, and a `...` button on every row
+  that opens the same menu as a right-click. Menus have icons and are grouped.
+- The folder page follows the same design: run options and **Run Folder** in the bar, the
+  two scripts as tabs, and a *How It Works* tab.
+- Friendlier empty states, a line that moves while a request is being sent, new icons,
+  a switch for *Ignore SSL*, and the panel now uses the full width of the VS Code tab.
+- The button that sends a request is called **Send** (it was *Send Request*).
+
 ## 0.4.0
 
 ### Added
