@@ -61,7 +61,7 @@ const ALLOWED_MODULES: Record<string, string> = {
   util: 'util'
 };
 
-/** One of fer.environment / fer.globals / fer.collectionVariables. */
+/** The variables behind fer.environment. */
 class VariableScope {
   constructor(
     public readonly values: Record<string, unknown>,
@@ -141,8 +141,6 @@ export class ScriptSandbox {
 
   private readonly request: ScriptRequest;
   private readonly environment: VariableScope;
-  private readonly globalScope: VariableScope;
-  private readonly collection: VariableScope;
   private readonly local: Record<string, unknown>;
   private readonly jar: CookieJar;
   private readonly tests: ScriptTestResult[] = [];
@@ -162,8 +160,6 @@ export class ScriptSandbox {
     };
     const replace = (text: string) => this.replaceIn(text);
     this.environment = new VariableScope({ ...input.variables.environment }, replace, input.variables.environmentName);
-    this.globalScope = new VariableScope({ ...input.variables.globals }, replace);
-    this.collection = new VariableScope({ ...input.variables.collection }, replace);
     this.local = { ...input.variables.local };
     this.jar = new CookieJar(input.cookies);
 
@@ -176,17 +172,12 @@ export class ScriptSandbox {
 
   // ----------------------------------------------------------- variables --
 
-  /** Value of a variable: local, then environment, collection, globals. */
+  /** Value of a variable: local first, then the environment. */
   private lookup(name: string): unknown {
     if (Object.prototype.hasOwnProperty.call(this.local, name)) {
       return this.local[name];
     }
-    for (const scope of [this.environment, this.collection, this.globalScope]) {
-      if (scope.has(name)) {
-        return scope.get(name);
-      }
-    }
-    return undefined;
+    return this.environment.get(name);
   }
 
   private replaceIn(text: string): string {
@@ -240,8 +231,6 @@ export class ScriptSandbox {
       variables: {
         environmentName: this.input.variables.environmentName,
         environment: stringify(this.environment.values),
-        globals: stringify(this.globalScope.values),
-        collection: stringify(this.collection.values),
         local: cloneable(this.local)
       },
       request: {
@@ -724,7 +713,6 @@ export class ScriptSandbox {
     const requestFacade = this.createRequest();
     const timers = this.createTimers();
     const environment = this.environment;
-    const globalScope = this.globalScope;
     const local = this.local;
 
     const variables = {
@@ -736,7 +724,7 @@ export class ScriptSandbox {
       unset: (key: string) => {
         delete local[String(key)];
       },
-      toObject: () => ({ ...globalScope.values, ...this.collection.values, ...environment.values, ...local }),
+      toObject: () => ({ ...environment.values, ...local }),
       replaceIn: (template: unknown) => (typeof template === 'string' ? this.replaceIn(template) : template)
     };
 
@@ -756,8 +744,6 @@ export class ScriptSandbox {
         requestId: input.info.requestId
       },
       environment,
-      globals: globalScope,
-      collectionVariables: this.collection,
       variables,
       iterationData: {
         has: () => false,
@@ -867,10 +853,6 @@ export class ScriptSandbox {
       getEnvironmentVariable: (key: string) => environment.get(key),
       clearEnvironmentVariable: (key: string) => environment.unset(key),
       clearEnvironmentVariables: () => environment.clear(),
-      setGlobalVariable: (key: string, value: unknown) => globalScope.set(key, value),
-      getGlobalVariable: (key: string) => globalScope.get(key),
-      clearGlobalVariable: (key: string) => globalScope.unset(key),
-      clearGlobalVariables: () => globalScope.clear(),
       setNextRequest: (name: string | null) => (fer.execution as any).setNextRequest(name),
       getResponseHeader: (name: string) => (responseFacade?.headers as HeaderList | undefined)?.get(name),
       getResponseCookie: (name: string) => {
@@ -900,7 +882,6 @@ export class ScriptSandbox {
       // Old Postman globals
       tests: this.legacyTests,
       environment: environment.values,
-      globals: globalScope.values,
       data: {},
       iteration: 0,
       responseBody: response?.body,

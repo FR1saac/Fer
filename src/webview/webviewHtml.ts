@@ -63,15 +63,21 @@ export function createWebviewHtml(webview: vscode.Webview, extensionUri: vscode.
     </div>
     <div class="toolbar-spacer"></div>
     <div class="toolbar-group toolbar-group-right">
+      <span class="toolbar-caption">Branch</span>
+      <span class="select-shell toolbar-select-shell" data-icon="branch">
+        <button id="gitBranchButton" class="toolbar-select git-branch-button" type="button" aria-haspopup="menu" aria-expanded="false" disabled></button>
+      </span>
+      <span class="toolbar-divider" aria-hidden="true"></span>
       <span class="toolbar-caption">Environment</span>
       <span class="select-shell toolbar-select-shell" data-icon="globe">
         <select id="environmentSelector" class="toolbar-select" aria-label="Active environment"></select>
       </span>
       <button id="editEnvironmentButton" class="toolbar-button" type="button" data-icon="edit" title="Open the active environment's JSON file to edit its variables"><span>Edit</span></button>
       <button id="newEnvironmentButton" class="toolbar-button" type="button" data-icon="plus" title="Create a new environment"><span>New</span></button>
-      <button id="variablesMenuButton" class="toolbar-button" type="button" data-icon="more" title="Collection variables, global variables and cookies"><span>More</span></button>
+      <button id="clearCookiesButton" class="toolbar-button" type="button" data-icon="cookie" title="Forget the cookies servers have set"><span>Clear cookies</span></button>
     </div>
   </header>
+  <div id="gitMenu" class="git-menu hidden" role="menu" aria-label="Branches"></div>
   <div class="layout" id="layout">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">

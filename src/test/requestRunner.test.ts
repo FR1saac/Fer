@@ -133,20 +133,26 @@ test('a persistence failure is reported, not thrown', async () => {
   assert.ok(result.payload.scriptOutput.logs.includes('Variables save error: disk full'));
 });
 
-test('only the scopes a script changed are saved', async () => {
+test('the environment is saved only after the script that changed it', async () => {
   const { runner, environmentService } = setup();
-  const saved: string[][] = [];
+  let persisted = 0;
   await runner.run(
-    request({ url: '{{baseUrl}}/users?g={{fromGlobal}}&c={{fromCollection}}' }, {
-      pre: "fer.globals.set('fromGlobal', 'G'); fer.collectionVariables.set('fromCollection', 'C');",
+    request({ url: '{{baseUrl}}/users' }, {
+      pre: "fer.variables.set('onlyNow', 'x');",
       after: "fer.environment.set('fromAfter', 'E');"
     }),
-    { persistVariables: async scopes => { saved.push([...scopes]); } }
+    { persistVariables: async () => { persisted++; } }
   );
-  assert.equal(lastRequest?.url, '/users?g=G&c=C');
-  assert.deepEqual(saved, [['globals', 'collection'], ['environment']]);
-  assert.deepEqual(environmentService.getScopeValues('globals'), { fromGlobal: 'G' });
-  assert.deepEqual(environmentService.getScopeValues('collection'), { fromCollection: 'C' });
+  assert.equal(persisted, 1);
+  assert.equal(environmentService.getEnvironmentValues().fromAfter, 'E');
+});
+
+test('there are no global or collection variables', async () => {
+  const { runner } = setup();
+  const result = await runner.run(request({}, {
+    after: "print(typeof fer.globals, typeof fer.collectionVariables, typeof postman.setGlobalVariable, typeof globals);"
+  }));
+  assert.deepEqual(result.payload.scriptOutput.logs, ['undefined undefined undefined undefined']);
 });
 
 test('fer.variables set in the pre script fill the request and reach the after script, without being saved', async () => {

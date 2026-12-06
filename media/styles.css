@@ -547,14 +547,240 @@ kbd {
   cursor: default;
 }
 
+.toolbar-divider {
+  flex: 0 0 1px;
+  align-self: stretch;
+  margin: 9px 4px;
+  background: var(--fer-border-soft);
+}
+
+/* --- git: the branch button and its list --- */
+.git-branch-button {
+  min-width: 96px;
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--fer-text);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.git-branch-button-empty {
+  color: var(--fer-muted);
+  font-weight: 400;
+}
+
+.git-branch-button-busy {
+  cursor: progress;
+}
+
+.git-menu {
+  position: fixed;
+  z-index: 150;
+  width: 300px;
+  max-width: calc(100vw - 8px);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--fer-border);
+  border-radius: 10px;
+  background: #f6f1e4;
+  box-shadow: var(--fer-shadow-pop);
+  animation: ferPop 110ms ease-out;
+}
+
+.git-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 4px 4px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--fer-line);
+}
+
+.git-repository {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--fer-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-repository > .icon {
+  flex: 0 0 auto;
+  color: var(--fer-folder);
+}
+
+.git-repository-missing {
+  padding: 4px 0;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.git-branches {
+  display: flex;
+  flex-direction: column;
+  max-height: min(320px, calc(100vh - 170px));
+  overflow-y: auto;
+}
+
+.git-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 4px;
+  border-radius: 6px;
+}
+
+.git-row:hover {
+  background: var(--fer-accent-wash);
+}
+
+.git-branch {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fer-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-branch:hover:not(:disabled),
+.git-branch:focus-visible {
+  outline: 0;
+  background: var(--fer-accent-soft);
+}
+
+.git-branch:disabled {
+  cursor: default;
+}
+
+.git-row-current .git-branch {
+  font-weight: 700;
+  cursor: default;
+}
+
+.git-branch-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 14px;
+  width: 14px;
+  height: 14px;
+  color: var(--fer-success);
+}
+
+.git-branch-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-branch-tag {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 14px;
+  color: var(--fer-muted);
+}
+
+.git-action {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--fer-border-soft);
+  border-radius: 999px;
+  background: var(--fer-surface);
+  color: var(--fer-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.git-action:hover:not(:disabled) {
+  border-color: var(--fer-accent);
+  background: var(--fer-accent-soft);
+  color: var(--fer-accent-strong);
+}
+
+.git-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Something to pull or push: the button stands out. */
+.git-action:has(.git-action-count) {
+  border-color: var(--fer-accent);
+  color: var(--fer-accent-strong);
+}
+
+.git-action-busy {
+  opacity: 1 !important;
+  color: var(--fer-accent-strong);
+}
+
+.git-action-busy > .icon {
+  animation: ferSpin 700ms linear infinite;
+}
+
+.git-empty {
+  padding: 8px;
+  font-size: 12px;
+  color: var(--fer-faint);
+}
+
+@media (max-width: 900px) {
+  .toolbar-caption {
+    display: none;
+  }
+
+  .git-branch-button {
+    min-width: 0;
+    max-width: 150px;
+  }
+}
+
 @media (max-width: 720px) {
-  .toolbar-caption,
   .toolbar-button > span {
     display: none;
   }
 
   .toolbar-button {
     padding: 0 8px;
+  }
+
+  .toolbar-divider {
+    display: none;
+  }
+
+  .toolbar-select {
+    min-width: 0;
+    max-width: 130px;
   }
 }
 
@@ -847,19 +1073,6 @@ body.is-resizing * {
 .tree-method-head { color: #4d7c78; }
 .tree-method-options { color: #8a5a7a; }
 .tree-method-invalid { color: #a33b36; }
-
-.tree-folder-scripts {
-  flex: 0 0 auto;
-  padding: 0 4px;
-  border: 1px solid #cdc3dd;
-  border-radius: 4px;
-  background: #ece6f2;
-  color: #6d5a8c;
-  font-size: 8.5px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  line-height: 13px;
-}
 
 .tree-status-dot {
   flex: 0 0 8px;
@@ -1251,14 +1464,6 @@ body.is-resizing * {
   box-shadow: var(--fer-ring);
 }
 
-.about-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-width: 720px;
-}
-
-.about-item,
 .setting-row {
   display: flex;
   align-items: flex-start;
@@ -1269,25 +1474,12 @@ body.is-resizing * {
   background: var(--fer-surface);
 }
 
-.about-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: 0 0 28px;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--fer-accent-soft);
-  color: var(--fer-accent-strong);
-}
-
-.about-title,
 .setting-title {
   display: block;
   font-size: 12.5px;
   font-weight: 700;
 }
 
-.about-text,
 .setting-note {
   display: block;
   margin-top: 3px;
@@ -1457,19 +1649,10 @@ label.setting-row {
 .panel-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   min-height: 26px;
   margin-bottom: 8px;
-}
-
-.panel-hint {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--fer-faint);
 }
 
 .field-actions {

@@ -136,33 +136,6 @@ describe('scripts in the panel', () => {
     assert.match(await page.textContent('#responseColumn'), /was not sent: the pre script called fer\.execution\.skipRequest/);
   });
 
-  it('global and collection variables are saved to their own files and work everywhere', async () => {
-    await fresh({ url: '{{baseUrl}}/users' }, {
-      after: "fer.globals.set('fromGlobals', 'G1'); fer.collectionVariables.set('fromCollection', 'C1'); fer.variables.set('onlyNow', 'x');"
-    });
-    await h.send();
-    assert.deepEqual(h.readJson('.environments/_globals.json'), { values: { fromGlobals: 'G1' } });
-    assert.deepEqual(h.readJson('.request/_variables.json'), { values: { fromCollection: 'C1' } });
-    h.fireWatchers();
-    await h.settle(500);
-
-    // The helper files are neither an environment nor a request.
-    assert.deepEqual(await page.$$eval('#environmentSelector option', options => options.map(option => option.value)), ['dev']);
-    assert.equal(await page.locator('.tree-item.request:has(.tree-label:text-is("_variables"))').count(), 0);
-
-    await fresh({ url: '{{baseUrl}}/echo?g={{fromGlobals}}&c={{fromCollection}}&l={{onlyNow}}' });
-    assert.equal(await page.evaluate(() => document.querySelectorAll('#requestUrl + .CodeMirror .cm-fer-var-missing').length), 1, 'only the send-only variable is unknown now');
-    const token = page.locator('#requestUrl + .CodeMirror .cm-fer-var').nth(1);
-    const box = await token.boundingBox();
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await h.settle(150);
-    assert.equal(await page.textContent('#envVarTooltip'), 'G1\n(globals variable)');
-    await page.mouse.move(5, 5);
-
-    await h.send();
-    assert.equal(lastApi('/echo?g=').url, '/echo?g=G1&c=C1&l=');
-  });
-
   it('dynamic variables: suggested after {{$, never marked as missing, filled when sent', async () => {
     await fresh({ url: '{{baseUrl}}/echo?id={{$guid}}&n={{$randomInt}}' });
     assert.equal(await page.evaluate(() => document.querySelectorAll('#requestUrl + .CodeMirror .cm-fer-var-missing').length), 0);
@@ -187,7 +160,8 @@ describe('scripts in the panel', () => {
     await h.settle(250);
     const top = await h.hints();
     assert.deepEqual(top.slice(0, 4), ['test(name, () => { ... })', 'expect(value)', 'response', 'request']);
-    assert.ok(top.includes('sendRequest(urlOrRequest, callback?)') && top.includes('environment') && top.includes('globals') && top.includes('collectionVariables') && top.includes('variables') && top.includes('cookies'));
+    assert.ok(top.includes('sendRequest(urlOrRequest, callback?)') && top.includes('environment') && top.includes('variables') && top.includes('cookies'));
+    assert.ok(!top.includes('globals') && !top.includes('collectionVariables'), 'environment variables are the only kind');
 
     await page.keyboard.type('te');
     await h.settle(150);
@@ -264,10 +238,9 @@ describe('scripts in the panel', () => {
     assert.deepEqual(problems, []);
   });
 
-  it('cookies from a response are sent back later, and can be cleared from the More menu', async () => {
+  it('cookies from a response are sent back later, and can be cleared from the toolbar', async () => {
     // Earlier tests already collected cookies; start from an empty jar.
-    await page.click('#variablesMenuButton');
-    await page.click('.tree-context-item:has-text("Clear cookies")');
+    await page.click('#clearCookiesButton');
     await h.settle(300);
 
     await fresh({ url: '{{baseUrl}}/me' }, { after: "console.log('cookie seen by script:', fer.cookies.get('session'));" });
@@ -282,25 +255,10 @@ describe('scripts in the panel', () => {
     assert.equal(lastApi('/me').headers.cookie, 'session=abc');
     assert.match(await output(), /cookie seen by script: abc/);
 
-    await page.click('#variablesMenuButton');
-    assert.deepEqual(await page.$$eval('.tree-context-item', items => items.map(item => item.textContent)), [
-      'Collection variables (all requests)', 'Global variables (all environments)', 'Clear cookies'
-    ]);
-    await page.click('.tree-context-item:has-text("Clear cookies")');
+    await page.click('#clearCookiesButton');
     await h.settle(300);
     await h.send();
     assert.match(await page.textContent('#responseColumn'), /401/);
-  });
-
-  it('the More menu opens the variable files', async () => {
-    await page.click('#variablesMenuButton');
-    await page.click('.tree-context-item:has-text("Global variables")');
-    await h.settle(300);
-    await page.click('#variablesMenuButton');
-    await page.click('.tree-context-item:has-text("Collection variables")');
-    await h.settle(300);
-    assert.ok(h.env.openedDocuments.some(file => file.endsWith('_globals.json')));
-    assert.ok(h.env.openedDocuments.some(file => file.endsWith('_variables.json')));
   });
 
   it('libraries work in the panel: lodash, moment, crypto-js', async () => {

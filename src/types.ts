@@ -1,9 +1,5 @@
 export const REQUEST_ROOT = '.request';
 export const ENVIRONMENT_ROOT = '.environments';
-/** Variables shared by every environment (fer.globals). */
-export const GLOBALS_FILE = '_globals.json';
-/** Variables shared by every request (fer.collectionVariables). */
-export const COLLECTION_VARIABLES_FILE = '_variables.json';
 
 export const REQUEST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
 
@@ -49,15 +45,13 @@ export interface RequestTreeNode {
   /** True when the request file exists but is not valid JSON. */
   invalid?: boolean;
   status?: RequestStatus;
-  /** True for a folder that has its own pre or after script. */
-  hasScripts?: boolean;
   children?: RequestTreeNode[];
 }
 
 export interface VariableInfo {
   name: string;
   value: string;
-  source: 'Environment' | 'Runtime' | 'Collection' | 'Globals';
+  source: 'Environment' | 'Runtime';
 }
 
 export interface TestResult {
@@ -81,6 +75,39 @@ export interface ResponsePayload {
   scriptOutput: { logs: string[] };
   /** Results of fer.test(...) from the pre and after scripts, in the order they ran. */
   tests: TestResult[];
+}
+
+// ---------------------------------------------------------------------- git --
+
+export interface GitBranch {
+  name: string;
+  /** The branch that is checked out. */
+  current: boolean;
+  /** The remote branch it follows, e.g. "origin/main". */
+  upstream?: string;
+  /** Commits that can be pushed. */
+  ahead: number;
+  /** Commits that can be pulled (as of the last fetch). */
+  behind: number;
+  /** The remote branch it followed was deleted. */
+  upstreamGone?: boolean;
+  /** Exists on the remote only; switching to it creates the local branch. */
+  remoteOnly?: boolean;
+}
+
+export interface GitState {
+  /** False when the folder is not in a repository, or git is missing (see reason). */
+  available: boolean;
+  reason?: string;
+  repositoryPath?: string;
+  repositoryName?: string;
+  currentBranch?: string;
+  /** A commit is checked out instead of a branch. */
+  detached?: boolean;
+  /** Name of the branch of a repository that has no commit yet. */
+  unbornBranch?: string;
+  branches: GitBranch[];
+  hasRemote: boolean;
 }
 
 // ------------------------------------------------------------------ folders --

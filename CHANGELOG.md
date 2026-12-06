@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Git in the toolbar.** A *Branch* button next to the environment shows the current branch
+  and opens the branch list. Clicking a branch switches to it; every branch has a pull and a
+  push button with the number of commits waiting; a fetch button looks for what is new on the
+  remote. *Choose Repository...* assigns Fer to another repository. Fer runs the local `git`
+  program (see the `fer.gitPath` setting) and works with any git server.
+  Switching a branch always works: what is waiting is committed on the branch that is left
+  (changes to files of the branch, and new requests and environments; never ignored files
+  or new files elsewhere). Fer never merges: a pull puts local commits on top of the remote's.
+
+### Changed
+
+- Saving a request or folder scripts that did not change no longer rewrites the file.
+
+### Removed
+
+- **Global and collection variables.** Variables now live in environments only:
+  `fer.globals`, `fer.collectionVariables`, `postman.setGlobalVariable(...)` and the
+  `_globals.json` / `_variables.json` files are gone. `fer.variables.set(...)` still sets a
+  value for one send.
+- The **More** menu in the toolbar. Its one remaining action is now a **Clear cookies** button.
+- The *How It Works* tab of the folder page.
+- The explanatory lines above the editors and the explanatory placeholder texts in the
+  body and script editors.
+- The `JS` mark next to folders that have scripts.
+
 ## 0.5.0
 
 A new look. The colours and the paper style stay; the layout is rebuilt around how the panel

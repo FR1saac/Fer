@@ -138,7 +138,7 @@ async function check(name, action) {
     const shot = name => page.screenshot({ path: path.join(SHOTS, `vscode-${name}.png`) });
 
     await check('the panel loads in real VS Code with the current layout', async () => {
-      assert.equal(await fer.locator('#variablesMenuButton').isVisible(), true, 'the "More" button is there');
+      assert.equal(await fer.locator('#clearCookiesButton').isVisible(), true, 'the "Clear cookies" button is there');
       assert.ok(await fer.locator('.tree-item.request').count() >= 4);
       await shot('1-panel');
     });
@@ -402,7 +402,6 @@ async function check(name, action) {
       const saved = JSON.parse(fs.readFileSync(path.join(workspace, '.request', 'localrun', '_folder.json'), 'utf8'));
       assert.equal(saved.scripts.pre, "fer.request.headers.upsert({ key: 'X-Folder', value: 'real' });");
       assert.match(saved.scripts.after, /^fer\.test\('answered'/);
-      assert.equal(await fer.locator('.tree-item.folder:has(.tree-label:text-is("localrun")) .tree-folder-scripts').count(), 1);
     });
 
     await check('Run Folder sends the requests of the folder and lists how each went', async () => {

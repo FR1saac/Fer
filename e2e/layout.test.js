@@ -345,8 +345,7 @@ describe('layout', () => {
     await h.settle(80);
     assert.deepEqual(await page.$$eval('#folderTabs .tab-dot', nodes => nodes.map(node => !node.classList.contains('hidden'))), [false, true]);
     await h.editor('folderAfter').set('');
-    await page.click('#folderTabs .tab[data-tab="about"]');
-    assert.match(await page.textContent('#folderPanels .about-panel'), /Sends the requests of this folder one after another/);
+    assert.deepEqual(await page.$$eval('#folderTabs .tab', tabs => tabs.map(tab => tab.dataset.tab)), ['pre', 'after']);
     await page.click('#folderTabs .tab[data-tab="pre"]');
 
     await page.click(treeItem('me'), { button: 'right' });

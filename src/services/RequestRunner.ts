@@ -1,6 +1,6 @@
 import { REQUEST_METHODS, RequestFile, RequestStatus, ResponsePayload, TestResult } from '../types';
 import { CookieJar } from './CookieJar';
-import { EnvironmentService, PersistentScope } from './EnvironmentService';
+import { EnvironmentService } from './EnvironmentService';
 import { RequestCancelledError, RequestService } from './RequestService';
 import {
   ScriptCancelledError,
@@ -40,11 +40,10 @@ export interface FolderScripts {
 export interface RunOptions {
   signal?: AbortSignal;
   /**
-   * Called when a script changed variables that are stored in files
-   * (environment, globals, collection), so they can be written to disk.
-   * Errors are reported in the script output.
+   * Called when a script changed the variables of the environment file,
+   * so they can be written to disk. Errors are reported in the script output.
    */
-  persistVariables?: (scopes: PersistentScope[]) => Promise<void>;
+  persistVariables?: () => Promise<void>;
   /** Cookies remembered between requests. Scripts can read and change them. */
   cookieJar?: CookieJar;
   /** Proxy, timeout and user agent for requests that scripts send themselves. */
@@ -62,7 +61,6 @@ export interface RunOptions {
 }
 
 const PLACEHOLDER_PREFIX = '__FER_PLACEHOLDER__';
-const PERSISTENT_SCOPES: PersistentScope[] = ['environment', 'globals', 'collection'];
 
 /**
  * Runs one request end to end:
@@ -129,9 +127,7 @@ export class RequestRunner {
           phase,
           variables: {
             environmentName: this.environmentService.getActiveEnvironmentId(),
-            environment: this.environmentService.getScopeValues('environment'),
-            globals: this.environmentService.getScopeValues('globals'),
-            collection: this.environmentService.getScopeValues('collection'),
+            environment: this.environmentService.getEnvironmentValues(),
             local: locals
           },
           request,
@@ -162,16 +158,15 @@ export class RequestRunner {
         nextRequest = result.nextRequest;
       }
 
-      const changedScopes = PERSISTENT_SCOPES.filter(scope =>
-        this.environmentService.replaceScopeValues(scope, result.variables[scope]));
+      const environmentChanged = this.environmentService.replaceEnvironmentValues(result.variables.environment);
       if (jar) {
         jar.clear();
         result.cookies.forEach(cookie => jar.set(cookie));
       }
-      if (changedScopes.length) {
+      if (environmentChanged) {
         // Save now: files may be reloaded from disk while the request is in flight.
         try {
-          await options.persistVariables?.(changedScopes);
+          await options.persistVariables?.();
         } catch (error: any) {
           logs.push(`Variables save error: ${error?.message ?? String(error)}`);
         }

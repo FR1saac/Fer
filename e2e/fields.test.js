@@ -1125,12 +1125,12 @@ describe('editing comfort', () => {
       assert.equal(await h.editor('requestBody').hasFocus(), true);
     });
 
-    it('placeholders explain what each empty field is for', async () => {
+    it('only the URL and the headers show an example while empty; nothing explains the fields', async () => {
       await fresh({ url: '', headers: '', body: '' });
       const placeholders = await page.$$eval('#editorPanel .CodeMirror-placeholder', nodes => nodes.map(node => node.textContent));
-      assert.equal(placeholders.length, 5);
+      assert.equal(placeholders.length, 2);
       assert.match(placeholders.join('\n'), /baseUrl/);
-      assert.match(placeholders.join('\n'), /Runs before the request is sent/);
+      assert.equal(await page.locator('#editorPanel .panel-hint').count(), 0);
     });
 
     it('no errors in the page', () => {

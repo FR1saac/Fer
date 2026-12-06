@@ -142,12 +142,10 @@
       id: value('path of the request file')
     }),
     environment: value('variables of the active environment', Object.assign({ name: value('name of the environment') }, SCOPE_MEMBERS)),
-    globals: value('variables shared by all environments', SCOPE_MEMBERS),
-    collectionVariables: value('variables shared by all requests', SCOPE_MEMBERS),
-    variables: value('all scopes; set() lasts for this send only', {
-      get: call('get(name)', 'value from the narrowest scope'),
+    variables: value('environment values; set() lasts for this send only', {
+      get: call('get(name)', 'value for this send, else from the environment'),
       set: call('set(name, value)', 'set for this send only'),
-      has: call('has(name)', 'true when defined in any scope'),
+      has: call('has(name)', 'true when defined'),
       unset: call('unset(name)', 'remove the local value'),
       toObject: call('toObject()', 'all visible variables', { noArguments: true }),
       replaceIn: call('replaceIn(text)', 'fill {{variables}} in a text')
@@ -250,7 +248,6 @@
     pre: [
       { label: 'Set an environment variable', code: "fer.environment.set('name', 'value');" },
       { label: 'Get a variable', code: "const value = fer.variables.get('name');" },
-      { label: 'Set a global variable', code: "fer.globals.set('name', 'value');" },
       { label: 'Set a variable for this send only', code: "fer.variables.set('name', 'value');" },
       { label: 'Add or change a header', code: "fer.request.headers.upsert({ key: 'X-Header', value: 'value' });" },
       { label: 'Add a query parameter', code: "fer.request.url.addQueryParams({ name: 'value' });" },

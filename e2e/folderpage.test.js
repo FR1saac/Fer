@@ -102,8 +102,7 @@ describe('folder page', () => {
     assert.equal(await isSelected(treeItem('other')), false);
   });
 
-  it('saves the folder scripts in the folder and marks the folder in the list', async () => {
-    assert.equal(await page.$(`${folder('flow')} .tree-folder-scripts`), null);
+  it('saves the folder scripts in the folder', async () => {
     assert.equal(await isFolderDirty(), false);
 
     await h.editor('folderPre').focus();
@@ -119,8 +118,6 @@ describe('folder page', () => {
         after: "fer.test('no server error', () => { fer.expect(fer.response.code).to.be.below(500); });"
       }
     });
-    assert.equal(await text(`${folder('flow')} .tree-folder-scripts`), 'JS');
-    assert.equal(await page.$(`${folder('jump')} .tree-folder-scripts`), null);
     // the settings file is not listed as a request
     assert.equal(await page.$(treeItem('_folder')), null);
     // the cursor is still in the editor after the save

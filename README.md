@@ -6,7 +6,8 @@ reviewed, versioned and shared with git like the rest of your code.
 
 - Build requests (method, URL, headers, body) in a panel with a request tree
 - Organise requests in folders; drag and drop to move and reorder them
-- Environments, collection and global `{{variables}}`, highlighted with their value on hover
+- Environments with `{{variables}}`, highlighted with their value on hover
+- Git in the toolbar: switch branches, pull and push without leaving the panel
 - Pre and after scripts with a Postman-compatible API (`fer.test`, `fer.expect`, `fer.sendRequest`, ...)
 - Test results next to the response; cookies remembered between requests
 - JSON body editor with folding, plus a GraphQL-aware *Beautify*
@@ -140,15 +141,9 @@ Use `{{name}}` in the URL, headers and body. Hover a variable to see its value.
 Variables that are not defined anywhere are underlined in red and are sent as an empty
 value (a warning is added to the script output).
 
-There are four places a value can come from. When the same name exists in several, the
-narrowest one wins:
-
-| Scope | Lives in | In scripts |
-| --- | --- | --- |
-| Local | memory, for one send (pre script -> request -> after script) | `fer.variables.set(...)` |
-| Environment | the active file in `.environments/` | `fer.environment` |
-| Collection | `.request/_variables.json`, shared by all requests | `fer.collectionVariables` |
-| Globals | `.environments/_globals.json`, shared by all environments | `fer.globals` |
+Variables live in the active environment (a file in `.environments/`, `fer.environment`
+in scripts). A script can also set a value for one send only with `fer.variables.set(...)`;
+it wins over the environment and is never saved.
 
 An environment file (`.environments/dev.json`):
 
@@ -165,9 +160,9 @@ An environment file (`.environments/dev.json`):
 
 - The environment's id is its file name (`dev.json` -> `dev`).
 - Pick the active environment in the toolbar. **Edit** opens its JSON file, **New** creates
-  one, **More** opens the collection and global variable files.
-- When a script changes an environment, collection or global variable, the change **is
-  written to its file**, so the next request (and your teammates, if you commit the file) see it.
+  one.
+- When a script changes an environment variable, the change **is written to the
+  environment file**, so the next request (and your teammates, if you commit the file) see it.
 
 > Variable files often contain secrets. Add `.environments/` to `.gitignore`
 > if they must not be committed.
@@ -184,8 +179,41 @@ and about a hundred more. Type `{{$` to see the list. In scripts:
 
 Fer remembers the cookies servers set (also on redirects) and sends them back with later
 requests to the same site, like a browser. They are kept until the panel is closed;
-**More -> Clear cookies** empties the jar and the `fer.rememberCookies` setting turns this
-off. A `Cookie` header you write yourself is always sent as it is.
+**Clear cookies** in the toolbar empties the jar and the `fer.rememberCookies` setting turns
+this off. A `Cookie` header you write yourself is always sent as it is.
+
+## Git
+
+Request files are plain files, so they live in your git repository. The **Branch** button in
+the toolbar, next to the environment, shows the current branch and opens the branch list:
+
+- **Click a branch** to switch to it. The request list then shows the requests of that
+  branch. So that a switch always works, Fer first saves what you are editing and
+  **commits what is waiting** on the branch you leave, never on the one you switch to. The
+  commit is called *Fer: changes on &lt;branch&gt; before switching to &lt;branch&gt;*.
+  When what you are editing cannot be saved (a request without a name, say), the switch
+  does not happen and Fer shows why.
+- **What that commit contains:** every change to a file that is already part of the branch
+  (anywhere in the repository), plus new files in Fer's own folders (`.request` and
+  `.environments`). **Never:** files that git ignores, and new files anywhere else (notes,
+  build output, passwords...) - those stay as they are. A file that one branch ignores is
+  not committed on a branch that does not ignore it either: Fer adds it to
+  `.git/info/exclude`, the ignore list that belongs to your computer only.
+- Every branch has a **pull** and a **push** button. The number on a button is how many
+  commits there are to pull or to push. They also work for a branch that is not checked
+  out; pushing a branch that is not on the remote yet creates it there.
+- **Fer never merges.** When you and the remote both have new commits, a pull puts your
+  commits on top of the remote's, so the history stays one line. Changes that are not
+  committed are committed first. When your commits and the remote's change the same lines,
+  the pull is undone and the branch is left as it was.
+- The round arrow at the top **fetches**: it looks on the remote for new branches and
+  commits. Branches that only exist on the remote are marked *remote*; clicking one creates
+  it on your computer.
+- **Choose Repository...** assigns Fer to another repository than the one of the opened
+  folder (the choice is remembered for the workspace).
+
+Fer runs the `git` program that is installed on your computer, with the sign-in git already
+uses. It works with any git server and does not call a web service of its own.
 
 ## Scripts
 
@@ -225,7 +253,6 @@ belongs to the folder:
 - **Folder Pre Script** and **Folder After Script** run for *every* request inside the
   folder, sub-folders included - also when you send one of those requests on its own.
   The order is: outer folder, inner folder, then the request's own script.
-  A folder with scripts is marked `JS` in the list.
 - **Run Folder** (or `Ctrl` + `Enter`) sends all requests of the folder one after another,
   in the order of the list. The button turns into **Cancel** while the run is going.
 - **Run Result**, where a request shows its response, lists every request of the run with
@@ -307,8 +334,8 @@ are filled in, and it can be used in loops and with `Promise.all`.
 | `fer.response` | `code`, `status`, `headers`, `responseTime`, `responseSize`, `text()`, `json()`, `cookies` |
 | `fer.response.to` | `.have.status(200)`, `.be.ok`, `.be.success`, `.be.json`, `.have.header(name, value?)`, `.have.body(textOrRegex?)`, `.have.jsonBody(path?, value?)`, `.have.jsonSchema(schema)`, `.be.notFound`, `.not....` |
 | `fer.request` | `method`, `url` (`toString()`, `query`, `addQueryParams`, `getHost()`, ...), `headers` (`get`, `add`, `upsert`, `remove`, `each`), `body` (`raw`, `update(...)`) |
-| `fer.environment`, `fer.globals`, `fer.collectionVariables` | `get`, `set`, `has`, `unset`, `clear`, `toObject`, `replaceIn` |
-| `fer.variables` | `get` (narrowest scope wins), `set` (this send only), `has`, `replaceIn`, `toObject` |
+| `fer.environment` | `get`, `set`, `has`, `unset`, `clear`, `toObject`, `replaceIn` |
+| `fer.variables` | `get` (a value set for this send, else the environment), `set` (this send only), `has`, `replaceIn`, `toObject` |
 | `fer.sendRequest(request, callback?)` | Send another request |
 | `fer.cookies` | `get`, `has`, `toObject`, and `jar()` with `get`, `set`, `unset`, `clear`, `getAll` |
 | `fer.info` | `eventName` (`prerequest` / `test`), `requestName`, `requestId` |
@@ -616,7 +643,7 @@ fer.request.body.update({ name: 'Ada', roles: ['admin'] });   // sent as JSON
 fer.request.body.raw = JSON.stringify({ name: 'Grace' });
 ```
 
-#### Variables - `fer.environment`, `fer.globals`, `fer.collectionVariables`, `fer.variables`
+#### Variables - `fer.environment`, `fer.variables`
 
 ```js
 // any script
@@ -632,20 +659,11 @@ console.log(fer.environment.replaceIn('{{baseUrl}}/users/{{retries}}'));
 fer.environment.unset('retries');
 // fer.environment.clear();                         // removes every variable
 
-// Globals: the same functions, shared by all environments.
-fer.globals.set('company', 'Acme');
-console.log(fer.globals.get('company'), fer.globals.has('company'));
-fer.globals.unset('company');
-
-// Collection variables: the same functions, shared by all requests.
-fer.collectionVariables.set('apiVersion', 'v2');
-console.log(fer.collectionVariables.get('apiVersion'));
-
-// fer.variables looks in every scope: local, environment, collection, globals.
+// fer.variables reads a value set for this send first, then the environment.
 console.log(fer.variables.get('baseUrl'));
 console.log(fer.variables.has('baseUrl'));
 console.log(fer.variables.toObject());
-console.log(fer.variables.replaceIn('{{baseUrl}}/v/{{apiVersion}}'));
+console.log(fer.variables.replaceIn('{{baseUrl}}/users/{{token}}'));
 
 // fer.variables.set() is for this send only: it is not written to any file,
 // but the request and the after script can use it.
@@ -1095,7 +1113,6 @@ tests['Body contains the name'] = responseBody.includes('Ada');
 
 var data = JSON.parse(responseBody);
 postman.setEnvironmentVariable('userId', data.id);
-postman.setGlobalVariable('lastRun', new Date().toISOString());
 console.log(postman.getEnvironmentVariable('userId'), postman.getResponseHeader('Content-Type'));
 ```
 
@@ -1138,6 +1155,7 @@ request.body = JSON.stringify({ id: random.int(1000, 9999) });
 | `fer.scriptTimeoutMs` | `10000` | How long a pre or after script may run, including the requests and timers it starts. |
 | `fer.rememberCookies` | `true` | Remember cookies from responses and send them back, like a browser. |
 | `fer.openOnStartup` | `true` | Open the panel automatically when the workspace has a `.request` folder. |
+| `fer.gitPath` | *(empty)* | Path of the git program for the branch list, pull and push. Empty means `git` from the PATH. |
 
 ### Proxy
 

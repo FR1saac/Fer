@@ -139,15 +139,15 @@ test('folder scripts are stored in the folder and removed again when emptied', a
   assert.throws(() => files.folderSettingsAbsolutePath('.request/../x'));
 });
 
-test('the settings file is not a request, and the tree marks folders that have scripts', async () => {
+test('the settings file is not a request', async () => {
   await write('.request/auth/login.json', request('login', '/login'));
   await write('.request/plain/one.json', request('one', '/one'));
   await files.writeFolderSettings('.request/auth', { scripts: { pre: "print('x');", after: '' } });
 
   const tree = await files.readRequestTree();
-  assert.deepEqual(tree.map(node => [node.name, node.hasScripts, node.children?.map(child => child.name)]), [
-    ['auth', true, ['login']],
-    ['plain', undefined, ['one']]
+  assert.deepEqual(tree.map(node => [node.name, node.children?.map(child => child.name)]), [
+    ['auth', ['login']],
+    ['plain', ['one']]
   ]);
 });
 

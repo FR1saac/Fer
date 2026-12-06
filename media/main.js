@@ -50,7 +50,7 @@ let workbenchEditor = null;
 // Folded JSON blocks per request path and field, so they survive re-renders.
 const foldStateByPath = Object.create(null);
 let variableLookup = {};
-// Where each visible variable comes from: Environment, Collection, Globals or Runtime.
+// Where each visible variable comes from: Environment, or Runtime when there is no environment file.
 let variableSources = {};
 let dynamicVariableNames = new Set();
 let draggedItem = null;
@@ -95,7 +95,12 @@ const ICON_PATHS = {
   alert: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.3v.1"/>',
   globe: '<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.8 1.6 2.6 3.4 2.6 5.5S9.8 11.9 8 13.5C6.2 11.9 5.4 10.1 5.4 8S6.2 4.1 8 2.5z"/>',
   variable: '<path d="M5.25 2.75c-1.4 0-1.75.9-1.75 2v1.5c0 .9-.5 1.75-1.25 1.75.75 0 1.25.85 1.25 1.75v1.5c0 1.1.35 2 1.75 2M10.75 2.75c1.4 0 1.75.9 1.75 2v1.5c0 .9.5 1.75 1.25 1.75-.75 0-1.25.85-1.25 1.75v1.5c0 1.1-.35 2-1.75 2"/>',
-  cookie: '<path d="M13.4 8.6A5.5 5.5 0 1 1 7.4 2.6a2.5 2.5 0 0 0 3 3 2.5 2.5 0 0 0 3 3z"/><path d="M6 8v.1M8.5 10.5v.1M5.75 11v.1"/>'
+  cookie: '<path d="M13.4 8.6A5.5 5.5 0 1 1 7.4 2.6a2.5 2.5 0 0 0 3 3 2.5 2.5 0 0 0 3 3z"/><path d="M6 8v.1M8.5 10.5v.1M5.75 11v.1"/>',
+  branch: '<circle cx="4.5" cy="3.75" r="1.5"/><circle cx="4.5" cy="12.25" r="1.5"/><circle cx="11.5" cy="5.75" r="1.5"/><path d="M4.5 5.25v5.5M11.5 7.25c0 2.25-2.25 2.75-7 3"/>',
+  pull: '<path d="M8 2.75v8M4.75 7.75 8 11l3.25-3.25M3.25 13.25h9.5"/>',
+  push: '<path d="M8 13.25v-8M4.75 8.25 8 5l3.25 3.25M3.25 2.75h9.5"/>',
+  refresh: '<path d="M13 8a5 5 0 1 1-1.6-3.65"/><path d="M13.25 2.5v2.75H10.5"/>',
+  spinner: '<path d="M8 2.5a5.5 5.5 0 1 0 5.5 5.5"/>'
 };
 
 function icon(name, size = 16) {
@@ -722,14 +727,6 @@ function renderTree(nodes) {
 
     item.appendChild(body);
 
-    if (node.type === 'folder' && node.hasScripts) {
-      const scriptsBadge = document.createElement('span');
-      scriptsBadge.className = 'tree-folder-scripts';
-      scriptsBadge.textContent = 'JS';
-      scriptsBadge.title = 'This folder has scripts that run for every request inside it (right-click: Folder Page)';
-      item.appendChild(scriptsBadge);
-    }
-
     if (node.status) {
       const statusDot = document.createElement('span');
       statusDot.className = `tree-status-dot tree-status-${node.status}`;
@@ -901,9 +898,9 @@ function setSendingState(isSending) {
 const EDITOR_FIELDS = {
   requestUrl: { kind: 'url', placeholder: 'https://api.example.com/users  or  {{baseUrl}}/users' },
   requestHeaders: { kind: 'headers', lineNumbers: true, placeholder: '{\n  "Content-Type": "application/json"\n}' },
-  requestBody: { kind: 'body', lineNumbers: true, placeholder: 'Request body: JSON, a GraphQL query or plain text' },
-  requestPre: { kind: 'script', lineNumbers: true, placeholder: "// Runs before the request is sent.\n// env.set('id', random.uuid());" },
-  requestAfter: { kind: 'script', lineNumbers: true, placeholder: "// Runs when the response arrived.\n// assert.equal(response.status, 200, 'Expected status 200');" }
+  requestBody: { kind: 'body', lineNumbers: true },
+  requestPre: { kind: 'script', lineNumbers: true },
+  requestAfter: { kind: 'script', lineNumbers: true }
 };
 
 function editorsAvailable() {
@@ -1055,7 +1052,6 @@ function renderRequest(request) {
       <div class="tab-panels" id="requestPanels">
         <div class="tab-panel request-field" data-panel="headers">
           <div class="panel-toolbar">
-            <span class="panel-hint">Sent with the request. <code>{{variables}}</code> work in names and values.</span>
             <span class="field-actions">
               <span class="view-toggle" role="group" aria-label="Headers view">
                 <button type="button" class="view-toggle-button" id="headersViewTable" title="Edit headers as a list of names and values">Table</button>
@@ -1073,7 +1069,6 @@ function renderRequest(request) {
         </div>
         <div class="tab-panel request-code-field" data-panel="body">
           <div class="panel-toolbar">
-            <span class="panel-hint">JSON, a GraphQL query or plain text.</span>
             <span class="field-actions">
               <button type="button" class="field-action" id="beautifyBody" title="Format JSON or GraphQL (Shift+Alt+F)">Beautify</button>
             </span>
@@ -1086,7 +1081,6 @@ function renderRequest(request) {
         </div>
         <div class="tab-panel request-code-field" data-panel="pre">
           <div class="panel-toolbar">
-            <span class="panel-hint">Runs before the request is sent.</span>
             <span class="field-actions">${snippetSelectMarkup('preSnippets', 'pre')}</span>
           </div>
           <div class="code-field">
@@ -1096,7 +1090,6 @@ function renderRequest(request) {
         </div>
         <div class="tab-panel request-code-field" data-panel="after">
           <div class="panel-toolbar">
-            <span class="panel-hint">Runs when the response arrived. Put your tests here.</span>
             <span class="field-actions">${snippetSelectMarkup('afterSnippets', 'after')}</span>
           </div>
           <div class="code-field">
@@ -2538,16 +2531,8 @@ function renderResponsePayload(payload) {
 // shows its response.
 
 const FOLDER_FIELDS = {
-  folderPre: {
-    kind: 'script',
-    lineNumbers: true,
-    placeholder: "// Runs before every request in this folder.\n// fer.request.headers.upsert({ key: 'Authorization', value: 'Bearer {{token}}' });"
-  },
-  folderAfter: {
-    kind: 'script',
-    lineNumbers: true,
-    placeholder: "// Runs after every request in this folder.\n// fer.test('no server error', () => { fer.expect(fer.response.code).to.be.below(500); });"
-  }
+  folderPre: { kind: 'script', lineNumbers: true },
+  folderAfter: { kind: 'script', lineNumbers: true }
 };
 
 // The folder whose page is open (null while a request is open).
@@ -2696,13 +2681,11 @@ function renderFolderPage(folder) {
         <div class="tabs" id="folderTabs" data-panels="folderPanels">
           <button type="button" class="tab" data-tab="pre">Folder Pre Script<span class="tab-dot hidden" id="tabDotFolderPre"></span></button>
           <button type="button" class="tab" data-tab="after">Folder After Script<span class="tab-dot hidden" id="tabDotFolderAfter"></span></button>
-          <button type="button" class="tab" data-tab="about">How It Works</button>
         </div>
       </div>
       <div class="tab-panels" id="folderPanels">
         <div class="tab-panel request-code-field" data-panel="pre">
           <div class="panel-toolbar">
-            <span class="panel-hint">Runs before each request in this folder, ahead of the request's own pre script.</span>
             <span class="field-actions">${snippetSelectMarkup('folderPreSnippets', 'pre')}</span>
           </div>
           <div class="code-field">
@@ -2712,26 +2695,11 @@ function renderFolderPage(folder) {
         </div>
         <div class="tab-panel request-code-field" data-panel="after">
           <div class="panel-toolbar">
-            <span class="panel-hint">Runs after each request in this folder answered, ahead of the request's own after script.</span>
             <span class="field-actions">${snippetSelectMarkup('folderAfterSnippets', 'after')}</span>
           </div>
           <div class="code-field">
             ${editorTextarea('folderAfter', saved.after, 'script-editor with-expand')}
             ${expandButtonMarkup('openFolderAfterFullscreen', 'the folder after script')}
-          </div>
-        </div>
-        <div class="tab-panel about-panel" data-panel="about">
-          <div class="about-item">
-            <span class="about-icon">${icon('play')}</span>
-            <div><div class="about-title">Run Folder</div><div class="about-text">Sends the requests of this folder one after another, in the order of the list on the left, sub-folders included. The result of every request appears in Run Result.</div></div>
-          </div>
-          <div class="about-item">
-            <span class="about-icon">${icon('code')}</span>
-            <div><div class="about-title">Folder scripts</div><div class="about-text">The two scripts belong to the folder: they run for every request inside it, also when you send one of them on its own. An outer folder runs first, then an inner folder, then the request's own script.</div></div>
-          </div>
-          <div class="about-item">
-            <span class="about-icon">${icon('variable')}</span>
-            <div><div class="about-title">While a folder runs</div><div class="about-text">Values set with <code>fer.variables.set(...)</code> stay available to the requests that follow. <code>fer.execution.setNextRequest('name')</code> continues with another request, and <code>fer.execution.setNextRequest(null)</code> ends the run.</div></div>
           </div>
         </div>
       </div>
@@ -2812,7 +2780,7 @@ function leaveFolderPage() {
 }
 
 // Called for every state update while a folder page is the open page.
-function applyFolderState(folder, lookupChanged) {
+function applyFolderState(folder, lookupChanged, discardEdits = false) {
   const samePage = !!activeFolder
     && activeFolder.relativePath === folder.relativePath
     && !!document.getElementById('folderPage');
@@ -2826,7 +2794,7 @@ function applyFolderState(folder, lookupChanged) {
     updateUnsavedState();
     clearErrors();
     if (lookupChanged) refreshVariableHighlights();
-  } else if (samePage && isFolderDirty()) {
+  } else if (samePage && isFolderDirty() && !discardEdits) {
     // The file changed in the background while there are unsaved edits: the edits win.
     activeFolder = folder;
     lastSavedFolderState = folderStateFromFolder(folder);
@@ -3163,7 +3131,13 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+// Set when git replaced the files (a branch switch or a pull): what the editor still
+// holds belongs to the files as they were, and must never be saved over the new ones.
+let discardEditsOnNextState = false;
+
 function applyState(payload) {
+  const discardEdits = discardEditsOnNextState;
+  discardEditsOnNextState = false;
   const previousActiveRequestPath = activeRequestPath;
   activeRequestPath = payload.activeRequestPath || null;
   const incomingFolder = payload.activeFolder || null;
@@ -3183,7 +3157,7 @@ function applyState(payload) {
   renderTree(payload.requestTree || []);
 
   if (incomingFolder) {
-    applyFolderState(incomingFolder, lookupChanged);
+    applyFolderState(incomingFolder, lookupChanged, discardEdits);
     return;
   }
   if (activeFolder) {
@@ -3202,7 +3176,7 @@ function applyState(payload) {
     updateUnsavedState();
     clearErrors();
     if (lookupChanged) refreshVariableHighlights();
-  } else if (sameRequest && isEditorDirty()) {
+  } else if (sameRequest && isEditorDirty() && !discardEdits) {
     // The file changed in the background while there are unsaved edits: keep
     // the edits, they win when the request is saved.
     activeRequest = incomingRequest;
@@ -3228,6 +3202,15 @@ function handleMessage(event) {
       break;
     case 'notification':
       renderNotification(message.payload);
+      break;
+    case 'gitState':
+      applyGitState(message.payload || { available: false, branches: [] });
+      break;
+    case 'gitBusy':
+      applyGitBusy(message.payload);
+      break;
+    case 'discardEdits':
+      discardEditsOnNextState = true;
       break;
     case 'validationErrors':
       renderErrors(message.payload || []);
@@ -3294,6 +3277,7 @@ function showTreeContextMenu(x, y, items) {
     return;
   }
 
+  closeGitMenu();
   treeContextMenu.innerHTML = '';
   for (const item of items) {
     if (item.separator) {
@@ -3454,6 +3438,301 @@ function openTreeContextMenu(event, nodeType, nodePath, position) {
 }
 
 
+// --------------------------------------------------------------------- git --
+// The branch button in the top bar opens a list of the repository's branches.
+// Clicking a branch switches to it; every branch has a pull and a push button.
+
+const gitBranchButton = document.getElementById('gitBranchButton');
+const gitMenu = document.getElementById('gitMenu');
+// What the extension last reported: the repository and its branches (null until then).
+let gitState = null;
+// The git action that is running: { action: 'pull' | 'push' | 'fetch' | 'checkout', branch }.
+let gitBusy = null;
+
+// What has to be saved before git replaces the files of the current branch.
+// Returns { ok, save }: ok is false when there are edits that cannot be saved as they
+// are (the reason is shown), and then the git action must not go ahead.
+function unsavedWorkForGit() {
+  if (activeFolder) {
+    return {
+      ok: true,
+      save: isFolderDirty() ? { kind: 'folder', folderPath: activeFolder.relativePath, scripts: readFolderState() } : null
+    };
+  }
+  if (!activeRequest || !isEditorDirty()) {
+    return { ok: true, save: null };
+  }
+  const updatedRequest = buildRequestFromEditor();
+  if (!updatedRequest) {
+    renderErrors(['Request name is required.']);
+    return { ok: false, save: null };
+  }
+  return { ok: true, save: { kind: 'request', relativePath: activeRequest.relativePath, requestFile: updatedRequest } };
+}
+
+function isGitMenuOpen() {
+  return !!gitMenu && !gitMenu.classList.contains('hidden');
+}
+
+function closeGitMenu() {
+  if (!gitMenu || !isGitMenuOpen()) {
+    return;
+  }
+  gitMenu.classList.add('hidden');
+  gitMenu.innerHTML = '';
+  gitBranchButton?.setAttribute('aria-expanded', 'false');
+}
+
+function gitBranchLabel() {
+  if (!gitState) return '';
+  if (!gitState.available) return 'No repository';
+  if (gitState.currentBranch) return gitState.currentBranch;
+  if (gitState.unbornBranch) return gitState.unbornBranch;
+  return gitState.detached ? 'No branch' : '';
+}
+
+function renderGitButton() {
+  if (!gitBranchButton) return;
+  gitBranchButton.disabled = !gitState;
+  gitBranchButton.textContent = gitBranchLabel();
+  gitBranchButton.classList.toggle('git-branch-button-busy', !!gitBusy);
+  gitBranchButton.classList.toggle('git-branch-button-empty', !!gitState && !gitState.available);
+  gitBranchButton.title = !gitState
+    ? ''
+    : gitState.available
+      ? `Branch of the repository "${gitState.repositoryName}". Click to switch, pull or push.`
+      : gitState.reason || 'No git repository';
+}
+
+function applyGitState(payload) {
+  gitState = payload;
+  gitBusy = payload.busy || null;
+  renderGitButton();
+  if (isGitMenuOpen()) {
+    renderGitMenu();
+  }
+}
+
+function applyGitBusy(busy) {
+  gitBusy = busy || null;
+  renderGitButton();
+  if (isGitMenuOpen()) {
+    renderGitMenu();
+  }
+}
+
+function isGitBusyWith(action, branchName) {
+  return !!gitBusy && gitBusy.action === action && (branchName === undefined || gitBusy.branch === branchName);
+}
+
+// A small round button of the branch list (pull, push, fetch).
+function gitActionButton({ className, iconName, title, count, busy, disabled, onClick }) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `git-action ${className}${busy ? ' git-action-busy' : ''}`;
+  button.title = title;
+  button.setAttribute('aria-label', title);
+  button.disabled = !!disabled || !!gitBusy;
+  button.innerHTML = icon(busy ? 'spinner' : iconName, 14);
+  if (count) {
+    const number = document.createElement('span');
+    number.className = 'git-action-count';
+    number.textContent = String(count);
+    button.appendChild(number);
+  }
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function gitBranchRow(branch) {
+  const row = document.createElement('div');
+  row.className = `git-row${branch.current ? ' git-row-current' : ''}${branch.remoteOnly ? ' git-row-remote' : ''}`;
+  row.dataset.branch = branch.name;
+
+  const switching = isGitBusyWith('checkout', branch.name);
+  const select = document.createElement('button');
+  select.type = 'button';
+  select.className = 'git-branch';
+  select.setAttribute('role', 'menuitemradio');
+  select.setAttribute('aria-checked', branch.current ? 'true' : 'false');
+  select.disabled = !!gitBusy;
+  select.title = branch.current
+    ? `${branch.name} is the current branch`
+    : branch.remoteOnly
+      ? `Switch to ${branch.name} (it is on the remote only; a local branch is created)`
+      : `Switch to ${branch.name}`;
+  const mark = document.createElement('span');
+  mark.className = `git-branch-mark${switching ? ' git-action-busy' : ''}`;
+  mark.innerHTML = switching ? icon('spinner', 14) : branch.current ? icon('check', 14) : '';
+  const label = document.createElement('span');
+  label.className = 'git-branch-label';
+  label.textContent = branch.name;
+  select.append(mark, label);
+  if (branch.remoteOnly) {
+    const tag = document.createElement('span');
+    tag.className = 'git-branch-tag';
+    tag.textContent = 'remote';
+    select.appendChild(tag);
+  }
+  select.addEventListener('click', () => {
+    closeGitMenu();
+    if (branch.current) {
+      return;
+    }
+    // Edits that are not saved yet are saved (and committed) on this branch first.
+    const work = unsavedWorkForGit();
+    if (!work.ok) {
+      return;
+    }
+    vscode.postMessage({ command: 'gitCheckout', payload: { branch: branch.name, save: work.save } });
+  });
+  row.appendChild(select);
+
+  if (branch.remoteOnly) {
+    return row;
+  }
+
+  const noRemote = !gitState.hasRemote;
+  const noUpstream = !branch.upstream || branch.upstreamGone;
+  row.appendChild(gitActionButton({
+    className: 'git-pull',
+    iconName: 'pull',
+    title: noRemote
+      ? 'This repository has no remote to pull from'
+      : noUpstream
+        ? `${branch.name} is not on the remote yet: there is nothing to pull`
+        : branch.behind
+          ? `Pull ${branch.name} (${branch.behind} new commit${branch.behind === 1 ? '' : 's'} on the remote)`
+          : `Pull ${branch.name}`,
+    count: branch.behind,
+    busy: isGitBusyWith('pull', branch.name),
+    disabled: noRemote || noUpstream,
+    onClick: () => {
+      // Pulling the current branch rewrites its files: what is being edited is saved first.
+      const work = branch.current ? unsavedWorkForGit() : { ok: true, save: null };
+      if (!work.ok) {
+        return;
+      }
+      vscode.postMessage({ command: 'gitPull', payload: { branch: branch.name, save: work.save } });
+    }
+  }));
+  row.appendChild(gitActionButton({
+    className: 'git-push',
+    iconName: 'push',
+    title: noRemote
+      ? 'This repository has no remote to push to'
+      : noUpstream
+        ? `Push ${branch.name} (it is created on the remote)`
+        : branch.ahead
+          ? `Push ${branch.name} (${branch.ahead} commit${branch.ahead === 1 ? '' : 's'} to send)`
+          : `Push ${branch.name}`,
+    count: branch.ahead,
+    busy: isGitBusyWith('push', branch.name),
+    disabled: noRemote,
+    onClick: () => vscode.postMessage({ command: 'gitPush', payload: { branch: branch.name } })
+  }));
+  return row;
+}
+
+function gitMenuItem(label, iconName, action) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'tree-context-item';
+  button.setAttribute('role', 'menuitem');
+  const mark = document.createElement('span');
+  mark.className = 'tree-context-icon';
+  mark.innerHTML = icon(iconName);
+  button.append(mark, document.createTextNode(label));
+  button.addEventListener('click', () => {
+    closeGitMenu();
+    action();
+  });
+  return button;
+}
+
+function renderGitMenu() {
+  if (!gitMenu || !gitState) return;
+  const scrollTop = gitMenu.querySelector('.git-branches')?.scrollTop || 0;
+  gitMenu.innerHTML = '';
+
+  const head = document.createElement('div');
+  head.className = 'git-menu-head';
+  const repository = document.createElement('span');
+  repository.className = 'git-repository';
+  if (gitState.available) {
+    repository.innerHTML = icon('folder', 14);
+    repository.appendChild(document.createTextNode(gitState.repositoryName || ''));
+    repository.title = gitState.repositoryPath || '';
+  } else {
+    repository.textContent = gitState.reason || 'No git repository.';
+    repository.classList.add('git-repository-missing');
+  }
+  head.appendChild(repository);
+  if (gitState.available && gitState.hasRemote) {
+    head.appendChild(gitActionButton({
+      className: 'git-fetch',
+      iconName: 'refresh',
+      title: 'Fetch: look on the remote for new branches and commits',
+      busy: isGitBusyWith('fetch'),
+      onClick: () => vscode.postMessage({ command: 'gitFetch' })
+    }));
+  }
+  gitMenu.appendChild(head);
+
+  if (gitState.available) {
+    const list = document.createElement('div');
+    list.className = 'git-branches';
+    if (gitState.branches.length) {
+      gitState.branches.forEach(branch => list.appendChild(gitBranchRow(branch)));
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'git-empty';
+      empty.textContent = 'No branches yet.';
+      list.appendChild(empty);
+    }
+    gitMenu.appendChild(list);
+    list.scrollTop = scrollTop;
+  }
+
+  const line = document.createElement('div');
+  line.className = 'tree-context-separator';
+  line.setAttribute('role', 'separator');
+  gitMenu.appendChild(line);
+  gitMenu.appendChild(gitMenuItem('Choose Repository...', 'folder', () => vscode.postMessage({ command: 'gitChooseRepository' })));
+  if (gitState.assigned) {
+    gitMenu.appendChild(gitMenuItem("Use This Workspace's Repository", 'clear', () => vscode.postMessage({ command: 'gitUseWorkspaceRepository' })));
+  }
+}
+
+function openGitMenu() {
+  if (!gitMenu || !gitBranchButton || !gitState) return;
+  closeTreeContextMenu();
+  gitMenu.classList.remove('hidden');
+  gitBranchButton.setAttribute('aria-expanded', 'true');
+  renderGitMenu();
+
+  const anchor = gitBranchButton.getBoundingClientRect();
+  const width = gitMenu.getBoundingClientRect().width;
+  gitMenu.style.left = `${Math.max(4, Math.min(anchor.left, window.innerWidth - width - 4))}px`;
+  gitMenu.style.top = `${anchor.bottom + 6}px`;
+  // The list may be out of date when branches changed outside of Fer.
+  vscode.postMessage({ command: 'gitRefresh' });
+}
+
+gitBranchButton?.addEventListener('click', event => {
+  event.stopPropagation();
+  if (isGitMenuOpen()) {
+    closeGitMenu();
+  } else {
+    openGitMenu();
+  }
+});
+// A click inside the list is not a click "somewhere else".
+gitMenu?.addEventListener('click', event => event.stopPropagation());
+document.addEventListener('click', closeGitMenu);
+window.addEventListener('blur', closeGitMenu);
+window.addEventListener('resize', closeGitMenu);
+
 requestSearch?.addEventListener('input', () => {
   treeSearchQuery = requestSearch.value;
   renderTree(currentTreeNodes);
@@ -3595,16 +3874,8 @@ editEnvironmentButton?.addEventListener('click', () => {
   vscode.postMessage({ command: 'openEnvironmentFile' });
 });
 
-// "More": the variables that are not tied to one environment, and cookies.
-document.getElementById('variablesMenuButton')?.addEventListener('click', event => {
-  event.stopPropagation();
-  const rect = event.currentTarget.getBoundingClientRect();
-  showTreeContextMenu(rect.left, rect.bottom + 4, [
-    { label: 'Collection variables (all requests)', icon: 'variable', action: () => vscode.postMessage({ command: 'openCollectionVariablesFile' }) },
-    { label: 'Global variables (all environments)', icon: 'globe', action: () => vscode.postMessage({ command: 'openGlobalsFile' }) },
-    { separator: true },
-    { label: 'Clear cookies', icon: 'cookie', danger: true, action: () => vscode.postMessage({ command: 'clearCookies' }) }
-  ]);
+document.getElementById('clearCookiesButton')?.addEventListener('click', () => {
+  vscode.postMessage({ command: 'clearCookies' });
 });
 
 newEnvironmentButton?.addEventListener('click', () => {
@@ -3651,6 +3922,7 @@ window.addEventListener('keydown', event => {
 
   if (event.key === 'Escape') {
     closeTreeContextMenu();
+    closeGitMenu();
     hideEnvTooltip();
     hideTreeLabelTooltip();
   }

@@ -72,6 +72,11 @@ function createFakeVscode(env) {
         return env.confirmAnswers.length ? env.confirmAnswers.shift() : 'Delete';
       },
       showTextDocument: async () => undefined,
+      // The folder picker answers with the next path of env.openDialogAnswers (or is cancelled).
+      showOpenDialog: async () => {
+        const answer = env.openDialogAnswers.shift();
+        return answer ? [FakeUri.file(answer)] : undefined;
+      },
       showWorkspaceFolderPick: async () => env.folder
     },
     commands: { registerCommand: disposable, executeCommand: async () => undefined }
@@ -215,7 +220,7 @@ async function createHarness(options = {}) {
   const env = {
     folder: { uri: FakeUri.file(workspace), name: 'workspace', index: 0 },
     config: options.config || {},
-    watchers: [], trashed: [], openedDocuments: [], inputAnswers: [], inputLog: [], warnings: [], confirmAnswers: []
+    watchers: [], trashed: [], openedDocuments: [], inputAnswers: [], inputLog: [], warnings: [], confirmAnswers: [], openDialogAnswers: []
   };
   const fakeVscode = createFakeVscode(env);
   const originalLoad = Module._load;

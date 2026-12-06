@@ -52,8 +52,6 @@ function input(script: string, overrides: Partial<ScriptRunInput> = {}): ScriptR
     variables: {
       environmentName: 'dev',
       environment: { baseUrl, apiKey: 'env-key', shared: 'from-environment' },
-      globals: { shared: 'from-globals', onlyGlobal: 'g' },
-      collection: { shared: 'from-collection', onlyCollection: 'c' },
       local: {}
     },
     request: { method: 'POST', url: '{{baseUrl}}/users?page=1&size=20', headers: { 'Content-Type': 'application/json', 'X-Old': '1' }, body: '{"name":"Ada"}' },
@@ -314,38 +312,32 @@ test('fer.environment: get, set, has, unset, toObject, replaceIn, name', async (
   assert.deepEqual(result.variables.environment, { baseUrl, shared: 'from-environment', token: 'abc', count: '5', obj: '{"a":[1,2]}', flag: 'true' });
 });
 
-test('fer.environment.clear, fer.globals and fer.collectionVariables', async () => {
+test('fer.environment.clear', async () => {
   const result = await run(`
-    fer.globals.set('g2', 'two');
-    fer.globals.unset('onlyGlobal');
-    fer.collectionVariables.set('c2', 2);
-    print(fer.globals.get('shared'), fer.collectionVariables.get('shared'), fer.collectionVariables.has('c2'));
     fer.environment.clear();
     print(JSON.stringify(fer.environment.toObject()));
   `);
-  assert.deepEqual(result.logs, ['from-globals from-collection true', '{}']);
+  assert.deepEqual(result.logs, ['{}']);
   assert.deepEqual(result.variables.environment, {});
-  assert.deepEqual(result.variables.globals, { shared: 'from-globals', g2: 'two' });
-  assert.deepEqual(result.variables.collection, { shared: 'from-collection', onlyCollection: 'c', c2: '2' });
 });
 
-test('fer.variables: the narrowest scope wins, and set() is local to this send', async () => {
+test('fer.variables: a local value wins over the environment, and set() is local to this send', async () => {
   const result = await run(`
-    print(fer.variables.get('shared'), fer.variables.get('onlyCollection'), fer.variables.get('onlyGlobal'), fer.variables.get('nope'));
+    print(fer.variables.get('shared'), fer.variables.get('nope'));
     fer.variables.set('shared', 'from-local');
     fer.variables.set('temp', { deep: true });
     print(fer.variables.get('shared'), fer.variables.has('temp'), fer.variables.has('nope'));
-    print(fer.variables.replaceIn('{{shared}}/{{onlyGlobal}}/{{apiKey}}'));
+    print(fer.variables.replaceIn('{{shared}}/{{apiKey}}'));
     const all = fer.variables.toObject();
-    print(all.shared, all.onlyGlobal, all.onlyCollection, all.apiKey);
+    print(all.shared, all.apiKey);
     fer.variables.unset('shared');
     print(fer.variables.get('shared'));
   `);
   assert.deepEqual(result.logs, [
-    'from-environment c g undefined',
+    'from-environment undefined',
     'from-local true false',
-    'from-local/g/env-key',
-    'from-local g c env-key',
+    'from-local/env-key',
+    'from-local env-key',
     'from-environment'
   ]);
   assert.deepEqual(result.variables.local, { temp: { deep: true } });
@@ -354,7 +346,7 @@ test('fer.variables: the narrowest scope wins, and set() is local to this send',
 
 test('local variables arrive from the pre script', async () => {
   const result = await run("print(fer.variables.get('fromPre'), fer.variables.replaceIn('{{fromPre}}'));", {
-    variables: { environment: {}, globals: {}, collection: {}, local: { fromPre: 'hello' } }
+    variables: { environment: {}, local: { fromPre: 'hello' } }
   });
   assert.deepEqual(result.logs, ['hello hello']);
 });
@@ -582,15 +574,13 @@ test('old style tests[...] and postman.* helpers', async () => {
     tests['body has id'] = responseBody.indexOf('"id"') !== -1;
     tests['this is false'] = responseCode.code === 500;
     postman.setEnvironmentVariable('legacyEnv', 'e');
-    postman.setGlobalVariable('legacyGlobal', 'g');
     postman.clearEnvironmentVariable('apiKey');
-    print(postman.getEnvironmentVariable('legacyEnv'), postman.getGlobalVariable('legacyGlobal'), postman.getResponseHeader('X-Request-Id'), environment.legacyEnv, JSON.parse(responseBody).id);
+    print(postman.getEnvironmentVariable('legacyEnv'), postman.getResponseHeader('X-Request-Id'), environment.legacyEnv, JSON.parse(responseBody).id);
   `);
   assert.deepEqual(testNames(result), ['PASS status is 200', 'PASS body has id', 'FAIL this is false']);
-  assert.deepEqual(result.logs, ['e g abc e 7']);
+  assert.deepEqual(result.logs, ['e abc e 7']);
   assert.equal(result.variables.environment.legacyEnv, 'e');
   assert.equal(result.variables.environment.apiKey, undefined);
-  assert.equal(result.variables.globals.legacyGlobal, 'g');
 });
 
 test("Fer's original helpers: env, assert, random, print", async () => {

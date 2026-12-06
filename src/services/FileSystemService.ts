@@ -1,12 +1,10 @@
 import * as path from 'path';
 import * as fs from 'fs/promises';
 import {
-  COLLECTION_VARIABLES_FILE,
   ENVIRONMENT_ROOT,
   EnvironmentFile,
   FOLDER_SETTINGS_FILE,
   FolderSettings,
-  GLOBALS_FILE,
   REQUEST_ROOT,
   RequestFile,
   RequestTreeNode
@@ -305,17 +303,12 @@ export class FileSystemService {
     return Promise.all(orderedNames.map(async (name): Promise<RequestTreeNode> => {
       const childRelativePath = path.posix.join(relativeBase, name);
       if (directoryNames.has(name)) {
-        const folderNode: RequestTreeNode = {
+        return {
           name,
           type: 'folder',
           relativePath: childRelativePath,
           children: await this.scanFolder(path.join(folderPath, name), childRelativePath, manifest)
         };
-        const scripts = (await this.readFolderSettings(childRelativePath)).scripts;
-        if (scripts.pre.trim() || scripts.after.trim()) {
-          folderNode.hasScripts = true;
-        }
-        return folderNode;
       }
 
       const node: RequestTreeNode = {
@@ -606,45 +599,6 @@ export class FileSystemService {
     const segments = FileSystemService.normalizeRelativePath(requestPath).split('/').slice(0, -1);
     return segments.map((_segment, index) => segments.slice(0, index + 1).join('/'));
   }
-
-  // ------------------------------------------- globals & collection variables --
-
-  /** Where the variables of a shared scope are stored. */
-  public sharedVariablesAbsolutePath(scope: 'globals' | 'collection'): string {
-    return scope === 'globals'
-      ? path.join(this.workspaceRoot, ENVIRONMENT_ROOT, GLOBALS_FILE)
-      : path.join(this.workspaceRoot, REQUEST_ROOT, COLLECTION_VARIABLES_FILE);
-  }
-
-  /** Reads `{ "values": { ... } }`. A missing file means no variables. */
-  public async readSharedVariables(scope: 'globals' | 'collection'): Promise<{ values: Record<string, string>; error?: string }> {
-    const filePath = this.sharedVariablesAbsolutePath(scope);
-    let contents: string;
-    try {
-      contents = await fs.readFile(filePath, 'utf8');
-    } catch {
-      return { values: {} };
-    }
-    try {
-      const parsed = JSON.parse(stripBom(contents));
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('expected a JSON object');
-      }
-      const rawValues = parsed.values && typeof parsed.values === 'object' && !Array.isArray(parsed.values) ? parsed.values : {};
-      return {
-        values: Object.fromEntries(Object.entries(rawValues).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)]))
-      };
-    } catch (error: any) {
-      const label = `${path.basename(path.dirname(filePath))}/${path.basename(filePath)}`;
-      return { values: {}, error: `Variables file "${label}" was skipped: ${error?.message ?? error}` };
-    }
-  }
-
-  public async writeSharedVariables(scope: 'globals' | 'collection', values: Record<string, string>): Promise<void> {
-    const filePath = this.sharedVariablesAbsolutePath(scope);
-    await fs.mkdir(path.dirname(filePath), { recursive: true });
-    await fs.writeFile(filePath, JSON.stringify({ values }, null, 2) + '\n', 'utf8');
-  }
 }
 
 /** True for names that are safe as a single file/folder name on every OS. */
@@ -657,12 +611,12 @@ export function isSafeFileName(name: string): boolean {
  * a digit, ".", "_" or "-" becomes "-". Returns '' when nothing usable is left.
  */
 export function sanitizeFileName(name: string): string {
-  // A leading "_" is reserved for Fer's own files (_order.json, _globals.json, ...).
+  // A leading "_" is reserved for Fer's own files (_order.json, _folder.json).
   const sanitized = String(name ?? '').trim().replace(/[^\p{L}\p{N}._-]/gu, '-').replace(/^_+/, '');
   return /^[.-]*$/.test(sanitized) ? '' : sanitized;
 }
 
-/** Request files are .json files; names starting with "_" are Fer's own files (_order.json, _variables.json). */
+/** Request files are .json files; names starting with "_" are Fer's own files (_order.json, _folder.json). */
 function isRequestFileName(fileName: string): boolean {
   return fileName.toLowerCase().endsWith('.json') && !fileName.startsWith('_');
 }

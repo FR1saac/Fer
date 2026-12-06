@@ -69,6 +69,12 @@
           "minimum": 100,
           "description": "Milliseconds a pre or after script may run (including the requests and timers it starts) before it is stopped."
         },
+        "fer.gitPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Path of the git program Fer runs for the branch list, pull and push. Leave empty to use \"git\" from the PATH. Fer only runs this program on your computer; it does not call any web service."
+        },
         "fer.rememberCookies": {
           "type": "boolean",
           "default": true,

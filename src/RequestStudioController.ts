@@ -1,19 +1,22 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { CookieJar } from './services/CookieJar';
-import { EnvironmentService, PersistentScope } from './services/EnvironmentService';
+import { EnvironmentService } from './services/EnvironmentService';
 import { FileSystemService, sanitizeFileName } from './services/FileSystemService';
 import { FolderRunner } from './services/FolderRunner';
+import { GitService } from './services/GitService';
 import { FolderScripts, RequestRunner, RunOptions, RunResult } from './services/RequestRunner';
 import { RequestService } from './services/RequestService';
 import { ScriptEngine, ScriptNetworkSettings } from './services/ScriptEngine';
 import { StateManager } from './services/StateManager';
 import { listDynamicVariableNames } from './services/variables';
 import { createWebviewHtml } from './webview/webviewHtml';
-import { ENVIRONMENT_ROOT, FolderPage, FolderRunSummary, REQUEST_ROOT, RequestFile, RequestStatus, RequestTreeNode, ResponsePayload } from './types';
+import { ENVIRONMENT_ROOT, FolderPage, FolderRunSummary, GitState, REQUEST_ROOT, RequestFile, RequestStatus, RequestTreeNode, ResponsePayload } from './types';
 
 const STORAGE_KEY_ENV = 'fer.requestStudio.activeEnvironmentId';
 const STORAGE_KEY_REQUEST = 'fer.requestStudio.activeRequestPath';
+/** The repository the user assigned to Fer, when it is not the one of the workspace folder. */
+const STORAGE_KEY_GIT = 'fer.requestStudio.gitRepository';
 const DYNAMIC_VARIABLE_NAMES = listDynamicVariableNames();
 const RELOAD_DEBOUNCE_MS = 150;
 
@@ -34,6 +37,10 @@ export class RequestStudioController implements vscode.Disposable {
   private readonly requestRunner: RequestRunner;
   private readonly folderRunner: FolderRunner;
   private readonly stateManager = new StateManager();
+  private readonly gitService: GitService;
+  /** The git action that is running (only one runs at a time). */
+  private gitBusy: { action: string; branch?: string } | undefined;
+  private gitRefreshes = 0;
   private readonly disposables: vscode.Disposable[] = [];
   private readonly requestStatuses = new Map<string, RequestStatus>();
   /** Cookies servers set during this session; sent back like a browser would. */
@@ -62,6 +69,9 @@ export class RequestStudioController implements vscode.Disposable {
     });
     this.requestRunner = new RequestRunner(this.environmentService, this.scriptEngine, this.requestService);
     this.folderRunner = new FolderRunner(this.requestRunner);
+    this.gitService = new GitService(this.context.workspaceState.get<string | undefined>(STORAGE_KEY_GIT) || workspaceRoot);
+    // New files are only committed by Fer when they are its own: requests and environments.
+    this.gitService.setOwnFolders([path.join(workspaceRoot, REQUEST_ROOT), path.join(workspaceRoot, ENVIRONMENT_ROOT)]);
     this.requestService.setUserAgent(`Fer/${context.extension.packageJSON.version ?? '0.0.0'}`);
     this.applySettings();
 
@@ -108,6 +118,7 @@ export class RequestStudioController implements vscode.Disposable {
     const requestTimeoutMs = ferConfig.get<number>('requestTimeoutMs');
     this.requestService.setTimeoutMs(requestTimeoutMs);
     this.scriptEngine.setTimeoutMs(ferConfig.get<number>('scriptTimeoutMs'));
+    this.gitService.setExecutable(ferConfig.get<string>('gitPath'));
     this.rememberCookies = ferConfig.get<boolean>('rememberCookies', true);
     if (!this.rememberCookies) {
       this.cookieJar.clear();
@@ -190,6 +201,11 @@ export class RequestStudioController implements vscode.Disposable {
         await this.runFolder(message.payload);
         return;
       }
+      // Talking to a git server can take a while; saving must not wait for it.
+      if (message.command === 'gitPull' || message.command === 'gitPush' || message.command === 'gitFetch') {
+        await this.runGitNetworkAction(message.command, message.payload);
+        return;
+      }
 
       await this.enqueue(() => this.dispatch(message));
     } catch (error) {
@@ -261,15 +277,21 @@ export class RequestStudioController implements vscode.Disposable {
       case 'openEnvironmentFile':
         await this.openEnvironmentFile();
         break;
-      case 'openGlobalsFile':
-        await this.openSharedVariablesFile('globals');
-        break;
-      case 'openCollectionVariablesFile':
-        await this.openSharedVariablesFile('collection');
-        break;
       case 'clearCookies':
         this.cookieJar.clear();
         this.notify('Cookies cleared.');
+        break;
+      case 'gitRefresh':
+        await this.postGitState();
+        break;
+      case 'gitCheckout':
+        await this.checkoutBranch(payload);
+        break;
+      case 'gitChooseRepository':
+        await this.chooseGitRepository();
+        break;
+      case 'gitUseWorkspaceRepository':
+        await this.assignGitRepository(undefined);
         break;
       case 'openFolderPage':
         await this.openFolderPage(payload);
@@ -291,22 +313,18 @@ export class RequestStudioController implements vscode.Disposable {
 
   /** Re-reads everything from disk and pushes the result to the webview. */
   private async reload() {
-    const [requestTree, environmentResult, globals, collectionVariables] = await Promise.all([
+    const [requestTree, environmentResult] = await Promise.all([
       this.fileSystemService.readRequestTree(),
-      this.fileSystemService.readEnvironments(),
-      this.fileSystemService.readSharedVariables('globals'),
-      this.fileSystemService.readSharedVariables('collection')
+      this.fileSystemService.readEnvironments()
     ]);
     const environments = environmentResult.environments;
 
     this.stateManager.setRequestTree(requestTree);
     this.stateManager.setEnvironments(environments);
     this.environmentService.setEnvironments(environments);
-    this.environmentService.setGlobals(globals.values);
-    this.environmentService.setCollectionVariables(collectionVariables.values);
 
-    // Report broken environment and variable files once, not on every reload.
-    const environmentErrors = [...environmentResult.errors, globals.error, collectionVariables.error].filter(Boolean).join('\n');
+    // Report broken environment files once, not on every reload.
+    const environmentErrors = environmentResult.errors.join('\n');
     if (environmentErrors && environmentErrors !== this.lastEnvironmentErrors) {
       this.notifyError(environmentErrors);
     }
@@ -370,6 +388,8 @@ export class RequestStudioController implements vscode.Disposable {
     }
 
     this.refreshState();
+    // Files change when a branch is switched outside of Fer: keep the branch name current.
+    void this.postGitState();
   }
 
   /** Builds what the folder page shows. Returns undefined when the folder does not exist (any more). */
@@ -557,7 +577,8 @@ export class RequestStudioController implements vscode.Disposable {
         }
         await this.fileSystemService.renameRequestFile(currentPath, nextPath, requestFile);
         this.applyPathChange(currentPath, nextPath);
-      } else {
+      } else if (!sameRequestContent(await this.fileSystemService.readRequestFile(nextPath).catch(() => undefined), requestFile)) {
+        // A save that changes nothing leaves the file alone, with its own layout.
         await this.fileSystemService.writeRequestFile(nextPath, requestFile);
       }
     } catch (error: any) {
@@ -939,7 +960,7 @@ export class RequestStudioController implements vscode.Disposable {
   /** What every send needs: the scripts of the folders around the request, cookies, saving variables. */
   private async requestRunOptions(requestPath: string | undefined): Promise<RunOptions> {
     return {
-      persistVariables: scopes => this.persistVariables(scopes),
+      persistVariables: () => this.persistVariables(),
       cookieJar: this.rememberCookies ? this.cookieJar : undefined,
       network: this.scriptNetwork,
       folderScripts: requestPath ? await this.folderScriptsFor(requestPath) : []
@@ -980,13 +1001,16 @@ export class RequestStudioController implements vscode.Disposable {
   private async saveFolder(folderPath: unknown, scripts: unknown): Promise<boolean> {
     const normalized = this.normalizeRequestFolder(folderPath);
     const raw = (scripts ?? {}) as { pre?: unknown; after?: unknown };
+    const next = {
+      pre: typeof raw.pre === 'string' ? raw.pre : '',
+      after: typeof raw.after === 'string' ? raw.after : ''
+    };
     try {
-      await this.fileSystemService.writeFolderSettings(normalized, {
-        scripts: {
-          pre: typeof raw.pre === 'string' ? raw.pre : '',
-          after: typeof raw.after === 'string' ? raw.after : ''
-        }
-      });
+      const current = (await this.fileSystemService.readFolderSettings(normalized)).scripts;
+      // A save that changes nothing leaves the file alone.
+      if (current.pre !== next.pre || current.after !== next.after) {
+        await this.fileSystemService.writeFolderSettings(normalized, { scripts: next });
+      }
     } catch (error: any) {
       this.showValidationErrors([`Could not save the folder: ${error?.message ?? error}`]);
       return false;
@@ -1075,29 +1099,179 @@ export class RequestStudioController implements vscode.Disposable {
     this.refreshState();
   }
 
-  /** Writes the variables a script changed back to their files. */
-  private async persistVariables(scopes: PersistentScope[]) {
-    for (const scope of scopes) {
-      if (scope === 'environment') {
-        const environment = this.environmentService.getActiveEnvironment();
-        if (environment) {
-          await this.fileSystemService.writeEnvironmentFile(environment);
-        }
-      } else {
-        await this.fileSystemService.writeSharedVariables(scope, this.environmentService.getScopeValues(scope));
-      }
+  /** Writes the variables a script changed back to the environment file. */
+  private async persistVariables() {
+    const environment = this.environmentService.getActiveEnvironment();
+    if (environment) {
+      await this.fileSystemService.writeEnvironmentFile(environment);
     }
   }
 
-  /** Opens the globals or collection variables file, creating it when needed. */
-  private async openSharedVariablesFile(scope: 'globals' | 'collection') {
-    const filePath = this.fileSystemService.sharedVariablesAbsolutePath(scope);
-    const existing = await this.fileSystemService.readSharedVariables(scope);
-    if (!existing.error && !Object.keys(existing.values).length) {
-      // Make sure the file exists (with its "values" object) before opening it.
-      await this.fileSystemService.writeSharedVariables(scope, existing.values);
+  // ----------------------------------------------------------------- git --
+
+  /** Sends the repository, its branches and the running action to the panel. */
+  private async postGitState() {
+    const refresh = ++this.gitRefreshes;
+    let state: GitState;
+    try {
+      state = await this.gitService.readState();
+    } catch (error: any) {
+      state = { available: false, reason: error?.message ?? String(error), branches: [], hasRemote: false };
     }
-    await this.showFileBeside(filePath);
+    if (refresh !== this.gitRefreshes) {
+      // A newer refresh is on its way; it has the last word.
+      return;
+    }
+    this.post({
+      command: 'gitState',
+      payload: {
+        ...state,
+        busy: this.gitBusy ?? null,
+        // True when the user picked a repository other than the one of the workspace folder.
+        assigned: !!this.context.workspaceState.get<string | undefined>(STORAGE_KEY_GIT)
+      }
+    });
+  }
+
+  private setGitBusy(busy: { action: string; branch?: string } | undefined) {
+    this.gitBusy = busy;
+    this.post({ command: 'gitBusy', payload: busy ?? null });
+  }
+
+  /**
+   * Saves what the panel was editing before git replaces the files. Returns false when it
+   * could not be saved (the panel shows why): the git action must not go ahead then, or the
+   * edits would be lost, or end up in the files of another branch.
+   */
+  private async saveBeforeGit(save: any): Promise<boolean> {
+    if (!save || typeof save !== 'object') {
+      return true;
+    }
+    if (save.kind === 'request') {
+      return this.saveRequest(save.relativePath, save.requestFile);
+    }
+    if (save.kind === 'folder') {
+      return this.saveFolder(save.folderPath, save.scripts);
+    }
+    return true;
+  }
+
+  /** Switches the repository to another branch and shows the requests of that branch. */
+  private async checkoutBranch(payload: any) {
+    const branch = typeof payload?.branch === 'string' ? payload.branch : '';
+    if (!branch || this.gitBusy) {
+      return;
+    }
+    if (this.activeSend) {
+      this.notifyError('Wait until the request has finished before switching the branch.');
+      return;
+    }
+    if (!(await this.saveBeforeGit(payload.save))) {
+      return;
+    }
+    this.setGitBusy({ action: 'checkout', branch });
+    try {
+      const { committed, from } = await this.gitService.checkout(branch);
+      this.notify(committed
+        ? `Committed ${committed} changed file${committed === 1 ? '' : 's'} on ${from}, then switched to ${branch}.`
+        : `Switched to ${branch}.`);
+      // Whatever the editor still holds belongs to the branch that was left.
+      this.post({ command: 'discardEdits' });
+    } catch (error) {
+      this.notifyError(error);
+    } finally {
+      this.gitBusy = undefined;
+    }
+    // The request files are the ones of the new branch now (this also sends the git state).
+    await this.reload();
+  }
+
+  private async runGitNetworkAction(command: string, payload: any) {
+    if (this.gitBusy) {
+      return;
+    }
+    const branch = typeof payload?.branch === 'string' ? payload.branch : '';
+    if (command !== 'gitFetch' && !branch) {
+      return;
+    }
+    if (command === 'gitPull') {
+      if (this.activeSend) {
+        this.notifyError('Wait until the request has finished before pulling.');
+        return;
+      }
+      // Saved while holding the queue, so a save that is on its way finishes first.
+      if (!(await this.enqueue(() => this.saveBeforeGit(payload.save)))) {
+        return;
+      }
+    }
+
+    const action = command === 'gitPull' ? 'pull' : command === 'gitPush' ? 'push' : 'fetch';
+    this.setGitBusy({ action, branch: branch || undefined });
+    try {
+      if (action === 'pull') {
+        const { committed, current } = await this.gitService.pull(branch);
+        if (current) {
+          // Whatever the editor still holds belongs to the files as they were.
+          this.post({ command: 'discardEdits' });
+        }
+        this.notify(committed
+          ? `Committed ${committed} changed file${committed === 1 ? '' : 's'}, then pulled ${branch}.`
+          : `Pulled ${branch}.`);
+      } else if (action === 'push') {
+        await this.gitService.push(branch);
+        this.notify(`Pushed ${branch}.`);
+      } else {
+        await this.gitService.fetch();
+        this.notify('Fetched the latest from the remote.');
+      }
+    } catch (error) {
+      this.notifyError(error);
+    } finally {
+      this.gitBusy = undefined;
+    }
+
+    if (action === 'pull') {
+      // A pull may have changed request files (this also sends the git state).
+      await this.enqueue(() => this.reload());
+    } else {
+      await this.postGitState();
+    }
+  }
+
+  /** Lets the user pick the repository Fer works with. */
+  private async chooseGitRepository() {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectFolders: true,
+      canSelectFiles: false,
+      canSelectMany: false,
+      defaultUri: vscode.Uri.file(this.gitService.getFolder()),
+      title: 'Which git repository should Fer use?',
+      openLabel: 'Use This Repository'
+    });
+    const folder = picked?.[0]?.fsPath;
+    if (!folder) {
+      return;
+    }
+    const state = await this.gitService.forFolder(folder).readState();
+    if (!state.available || !state.repositoryPath) {
+      this.notifyError(`"${path.basename(folder)}" is not in a git repository.`);
+      return;
+    }
+    await this.assignGitRepository(state.repositoryPath);
+  }
+
+  /** Assigns a repository to Fer; undefined goes back to the repository of the workspace folder. */
+  private async assignGitRepository(repositoryPath: string | undefined) {
+    const workspaceRoot = this.workspaceFolder.uri.fsPath;
+    const workspaceRepository = (await this.gitService.forFolder(workspaceRoot).readState()).repositoryPath;
+    const isOwn = !repositoryPath || (!!workspaceRepository && samePath(repositoryPath, workspaceRepository));
+
+    this.gitService.setFolder(isOwn ? workspaceRoot : String(repositoryPath));
+    await this.context.workspaceState.update(STORAGE_KEY_GIT, isOwn ? undefined : repositoryPath);
+    await this.postGitState();
+    if (repositoryPath) {
+      this.notify(`Fer now uses the repository "${path.basename(repositoryPath)}".`);
+    }
   }
 
   // ------------------------------------------------------------- helpers --
@@ -1228,4 +1402,31 @@ function coerceRequestFile(raw: any): RequestFile {
     },
     ignoreSsl: raw?.ignoreSsl === true
   };
+}
+
+/** True when a request file already holds exactly this request. */
+function sameRequestContent(onDisk: RequestFile | undefined, next: RequestFile): boolean {
+  if (!onDisk) {
+    return false;
+  }
+  const essence = (request: RequestFile) => JSON.stringify([
+    request.name,
+    request.request.method,
+    request.request.url,
+    request.request.headers,
+    request.request.body,
+    request.scripts.pre,
+    request.scripts.after,
+    request.ignoreSsl === true
+  ]);
+  return essence(onDisk) === essence(next);
+}
+
+/** True when two paths name the same folder (Windows paths ignore upper and lower case). */
+function samePath(left: string, right: string): boolean {
+  const normalize = (value: string) => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  return normalize(left) === normalize(right);
 }

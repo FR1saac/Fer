@@ -8,8 +8,6 @@ export interface ScriptVariables {
   /** Name of the active environment, when there is one. */
   environmentName?: string;
   environment: Record<string, unknown>;
-  globals: Record<string, unknown>;
-  collection: Record<string, unknown>;
   /** Variables that only live for the current send (fer.variables.set). */
   local: Record<string, unknown>;
 }
