@@ -3,6 +3,7 @@
   "name": "Development",
   "values": {
     "baseUrl": "https://httpbin.org",
-    "apiKey": "replace-me"
+    "apiKey": "replace-me",
+    "userId": "ca3d0011-1308-4b41-936e-2f59edce516d"
   }
 }

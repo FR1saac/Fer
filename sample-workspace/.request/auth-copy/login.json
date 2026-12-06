@@ -1,0 +1,16 @@
+{
+  "name": "login",
+  "request": {
+    "method": "POST",
+    "url": "{{baseUrl}}/anything/login",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": "{\n  \"username\": \"demo\",\n  \"password\": \"demo\"\n}"
+  },
+  "scripts": {
+    "pre": "",
+    "after": "// Save something from the response for later requests.\nfer.test('Login succeeded', () => {\n  fer.response.to.be.ok;\n});\n\nfer.environment.set('lastLoginOrigin', fer.response.json().origin);"
+  },
+  "ignoreSsl": false
+}
