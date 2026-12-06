@@ -122,6 +122,40 @@ document.querySelectorAll('[data-icon]').forEach(element => {
   element.insertAdjacentHTML('afterbegin', icon(element.dataset.icon));
 });
 
+// ------------------------------------------------------------- the logo --
+// A click on the F of the logo shows one of the pictures of media/memes. Nothing
+// about the logo gives this away: no pointer, no tooltip, no hover effect.
+const memeOverlay = document.getElementById('memeOverlay');
+const memePicture = document.getElementById('memePicture');
+const memeList = (document.getElementById('brandMark')?.dataset.memes || '').split('|').filter(Boolean);
+let lastMeme = -1;
+
+function isMemeOpen() {
+  return !!memeOverlay && !memeOverlay.classList.contains('hidden');
+}
+
+function closeMeme() {
+  memeOverlay?.classList.add('hidden');
+}
+
+function showRandomMeme() {
+  if (!memeOverlay || !memePicture || !memeList.length) return;
+  // Never the same picture twice in a row.
+  let next = Math.floor(Math.random() * memeList.length);
+  if (memeList.length > 1 && next === lastMeme) {
+    next = (next + 1) % memeList.length;
+  }
+  lastMeme = next;
+  memePicture.src = memeList[next];
+  memeOverlay.classList.remove('hidden');
+}
+
+document.getElementById('brandMark')?.addEventListener('click', event => {
+  event.stopPropagation();
+  showRandomMeme();
+});
+memeOverlay?.addEventListener('click', closeMeme);
+
 // -------------------------------------------------------------------- tabs --
 // A row of .tab buttons switches between the [data-panel] children of the
 // element named by data-panels.
@@ -3911,6 +3945,12 @@ window.addEventListener('keydown', event => {
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape' && escapeUsedByEditor) {
     escapeUsedByEditor = false;
+    return;
+  }
+
+  if (event.key === 'Escape' && isMemeOpen()) {
+    event.preventDefault();
+    closeMeme();
     return;
   }
 

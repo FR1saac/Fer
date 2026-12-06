@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as path from 'path';
 import { randomBytes } from 'crypto';
 
 /** Builds the HTML document for the Fer panel. All behaviour lives in media/main.js. */
@@ -7,6 +9,17 @@ export function createWebviewHtml(webview: vscode.Webview, extensionUri: vscode.
     webview.asWebviewUri(vscode.Uri.joinPath(extensionUri, 'media', ...segments));
 
   const nonce = randomBytes(16).toString('base64');
+
+  // The pictures of media/memes (a small surprise behind the logo).
+  let memes: string[] = [];
+  try {
+    memes = fs.readdirSync(path.join(extensionUri.fsPath, 'media', 'memes'))
+      .filter(name => /.(jpe?g|png)$/i.test(name))
+      .sort()
+      .map(name => mediaUri('memes', name).toString());
+  } catch {
+    // No such folder: the logo simply does nothing.
+  }
   const codeMirror = (file: string) => mediaUri('vendor', 'codemirror', file);
 
   const styles = [
@@ -55,7 +68,7 @@ export function createWebviewHtml(webview: vscode.Webview, extensionUri: vscode.
 <body>
   <header class="toolbar">
     <div class="toolbar-brand" title="Fer">
-      <svg class="brand-mark" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <svg class="brand-mark" id="brandMark" data-memes="${memes.join('|').replace(/"/g, '&quot;')}" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <rect x="1" y="1" width="22" height="22" rx="6.5" fill="#3f5f7f" />
         <path d="M8.25 17.25V7.25h7.5M8.25 12h5.5" fill="none" stroke="#f6f1e3" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
@@ -162,6 +175,7 @@ export function createWebviewHtml(webview: vscode.Webview, extensionUri: vscode.
       <textarea id="textWorkbenchEditor" class="code-editor text-workbench-editor" spellcheck="false"></textarea>
     </div>
   </div>
+  <div id="memeOverlay" class="meme-overlay hidden" aria-hidden="true"><img id="memePicture" alt="" /></div>
   <div id="envVarTooltip" class="env-var-tooltip hidden" aria-hidden="true"></div>
   <div id="treeLabelTooltip" class="tree-label-tooltip hidden" aria-hidden="true"></div>
   ${scripts.map(uri => `<script nonce="${nonce}" src="${uri}"></script>`).join('\n  ')}

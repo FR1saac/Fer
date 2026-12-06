@@ -456,6 +456,27 @@ kbd {
   filter: drop-shadow(0 1px 1px rgba(40, 33, 18, 0.25));
 }
 
+/* The picture the logo shows when it is clicked. */
+.meme-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  box-sizing: border-box;
+  background: rgba(24, 19, 9, 0.74);
+}
+
+.meme-overlay img {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 10px;
+  box-shadow: var(--fer-shadow-pop);
+  background: #fff;
+}
+
 .brand-name {
   font-size: 15px;
   font-weight: 800;
